@@ -1791,7 +1791,9 @@ end
 local ultraAntiLag = {
 	modes = {"main", "aggressive", "effects", "textures", "decorations", "bees", "frogs", "flowers", "balloons", "players"},
 	enabled = false,
+	ultraRequested = false,
 	maxAlt = false,
+	visualRoots = {},
 	savedProps = {},
 	savedEnvProps = {},
 	savedTransientProps = setmetatable({}, { __mode = "k" }),
@@ -1858,12 +1860,16 @@ do
 		pcall(writeProp, object, property, value)
 	end
 
-	function ultraAntiLag:RestoreTable(tbl)
+	local function restoreProperties(object, properties)
+		for property, value in pairs(properties) do
+			pcall(writeProp, object, property, value)
+		end
+	end
+
+	function ultraAntiLag:RestoreTable(tbl, includeUnparented)
 		for object, properties in pairs(tbl) do
-			if object and (typeof(object) ~= "Instance" or object.Parent) then
-				for property, value in pairs(properties) do
-					pcall(writeProp, object, property, value)
-				end
+			if includeUnparented or typeof(object) ~= "Instance" or object.Parent then
+				restoreProperties(object, properties)
 			end
 		end
 		table.clear(tbl)
@@ -1949,18 +1955,60 @@ do
 		end
 	end
 
-	function ultraAntiLag:HideBalloonModel(model)
-		if not self.enabled or not model or not model.Parent then return end
-		for _, desc in ipairs(model:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				self:Remember(self.savedTransientProps, desc, "LocalTransparencyModifier", 1)
-				self:Remember(self.savedTransientProps, desc, "CastShadow", false)
-			elseif desc:IsA("Decal") or desc:IsA("Texture") then
-				self:Remember(self.savedTransientProps, desc, "Transparency", 1)
-			elseif desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Light") then
-				self:Remember(self.savedTransientProps, desc, "Enabled", false)
+	function ultraAntiLag:WatchVisualRoot(name, root)
+		local previous = self.visualRoots[name]
+		if (previous and previous.root or nil) == root then return end
+
+		local connectionId = "ultraAntiLagVisuals." .. name
+		connections:Cancel(connectionId .. ".Added")
+		connections:Cancel(connectionId .. ".Removing")
+		if previous then
+			self:RestoreTable(previous.saved, true)
+			self.visualRoots[name] = nil
+		end
+		if not root then return end
+
+		local binding = { root = root, saved = setmetatable({}, { __mode = "k" }) }
+		self.visualRoots[name] = binding
+		local function hide(object)
+			if not self.enabled or self.visualRoots[name] ~= binding or not object:IsDescendantOf(root) then return end
+			-- Preserve the base opacity, texture IDs, touch state and tracking data.
+			if object:IsA("BasePart") then
+				self:Remember(binding.saved, object, "LocalTransparencyModifier", 1)
+				self:Remember(binding.saved, object, "CastShadow", false)
+			elseif object:IsA("Decal") or object:IsA("Texture") then
+				self:Remember(binding.saved, object, "LocalTransparencyModifier", 1)
+			elseif object:IsA("BillboardGui") or object:IsA("SurfaceGui") or object:IsA("ParticleEmitter")
+				or object:IsA("Trail") or object:IsA("Beam") or object:IsA("Light") then
+				self:Remember(binding.saved, object, "Enabled", false)
 			end
 		end
+
+		connections:Add(connectionId .. ".Added", root.DescendantAdded:Connect(hide))
+		connections:Add(connectionId .. ".Removing", root.DescendantRemoving:Connect(function(object)
+			local saved = binding.saved[object]
+			if saved then
+				binding.saved[object] = nil
+				restoreProperties(object, saved)
+			end
+		end))
+		for _, object in ipairs(root:GetDescendants()) do hide(object) end
+	end
+
+	function ultraAntiLag:WatchVisualCamera()
+		connections:Cancel("ultraAntiLagCameraChildAdded")
+		connections:Cancel("ultraAntiLagCameraChildRemoved")
+		local camera = workspace.CurrentCamera
+		local function sync(child)
+			if self.enabled and workspace.CurrentCamera == camera and (not child or child.Name == "DupedTokens") then
+				self:WatchVisualRoot("DupedTokens", camera and camera:FindFirstChild("DupedTokens"))
+			end
+		end
+		if camera then
+			connections:Add("ultraAntiLagCameraChildAdded", camera.ChildAdded:Connect(sync))
+			connections:Add("ultraAntiLagCameraChildRemoved", camera.ChildRemoved:Connect(sync))
+		end
+		sync()
 	end
 
 	function ultraAntiLag:SyncParticleFX(desc)
@@ -2252,15 +2300,21 @@ do
 		end
 	end
 
+	function ultraAntiLag:SetUltra(enabled)
+		self.ultraRequested = enabled == true
+		if not self.maxAlt then self:Set(self.ultraRequested) end
+	end
+
 	function ultraAntiLag:Set(enabled)
 		enabled = enabled == true
-		if self.enabled == enabled then return end
+		if self.enabled == enabled or (enabled and self.maxAlt) then return end
 		self.enabled = enabled
 		threads:Cancel("ultraAntiLagScan")
 		for _, id in ipairs({
 			"ultraAntiLagBees", "ultraAntiLagParticles", "ultraAntiLagFlames",
-			"ultraAntiLagBalloons", "ultraAntiLagBalloonsRoot", "ultraAntiLagPlayerAdded", "ultraAntiLagPlayerRemoving",
-			"ultraAntiLagWorkspaceChild",
+			"ultraAntiLagPlayerAdded", "ultraAntiLagPlayerRemoving",
+			"ultraAntiLagWorkspaceChild", "ultraAntiLagWorkspaceRemoved",
+			"ultraAntiLagCurrentCamera", "ultraAntiLagCameraChildAdded", "ultraAntiLagCameraChildRemoved",
 		}) do
 			connections:Cancel(id)
 		end
@@ -2277,6 +2331,7 @@ do
 		table.clear(self.playerChars)
 
 		if not enabled then
+			for name in pairs(self.visualRoots) do self:WatchVisualRoot(name, nil) end
 			self:UnwrapAll()
 			self:RestoreList(self.detachedBees, self.detachedBeeSet)
 			self:RestoreList(self.detached, self.detachedSet)
@@ -2291,7 +2346,7 @@ do
 		end
 
 		self:ApplyEnv()
-		if self.maxAlt then return end
+		if not self.enabled or self.maxAlt then return end
 
 		-- Detach purely cosmetic workspace containers and player bees (zero gameplay/raycast dependencies).
 		for _, name in ipairs(ULTRA_COSMETIC_TOP_FOLDERS) do
@@ -2356,26 +2411,19 @@ do
 		end
 		bindFlames(workspace:FindFirstChild("PlayerFlames"))
 
-		local function bindFieldBalloons(fieldBalloons)
-			if not fieldBalloons or connections:Get("ultraAntiLagBalloons") then return end
-			for _, child in ipairs(fieldBalloons:GetChildren()) do self:HideBalloonModel(child) end
-			connections:Add("ultraAntiLagBalloons", fieldBalloons.ChildAdded:Connect(function(child)
-				if self.enabled then self:HideBalloonModel(child) end
-			end))
-		end
-		local function bindBalloons(balloons)
-			if not balloons then return end
-			bindFieldBalloons(balloons:FindFirstChild("FieldBalloons"))
-			if not connections:Get("ultraAntiLagBalloons") and not connections:Get("ultraAntiLagBalloonsRoot") and balloons.ChildAdded then
-				connections:Add("ultraAntiLagBalloonsRoot", balloons.ChildAdded:Connect(function(child)
-					if self.enabled and child.Name == "FieldBalloons" then
-						connections:Cancel("ultraAntiLagBalloonsRoot")
-						bindFieldBalloons(child)
-					end
-				end))
+		self:WatchVisualRoot("Balloons", workspace:FindFirstChild("Balloons"))
+		self:WatchVisualRoot("Collectibles", workspace:FindFirstChild("Collectibles"))
+		connections:Add("ultraAntiLagCurrentCamera", workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+			if self.enabled then self:WatchVisualCamera() end
+		end))
+		self:WatchVisualCamera()
+
+		connections:Add("ultraAntiLagWorkspaceRemoved", workspace.ChildRemoved:Connect(function(child)
+			local name = child.Name
+			if self.enabled and (name == "Balloons" or name == "Collectibles") then
+				self:WatchVisualRoot(name, workspace:FindFirstChild(name))
 			end
-		end
-		bindBalloons(workspace:FindFirstChild("Balloons"))
+		end))
 
 		if workspace.ChildAdded then
 			connections:Add("ultraAntiLagWorkspaceChild", workspace.ChildAdded:Connect(function(child)
@@ -2384,7 +2432,7 @@ do
 				if name == "Bees" then bindBees(child)
 				elseif name == "Particles" then bindParticles(child)
 				elseif name == "PlayerFlames" then bindFlames(child)
-				elseif name == "Balloons" then bindBalloons(child)
+				elseif name == "Balloons" or name == "Collectibles" then self:WatchVisualRoot(name, child)
 				else
 					for _, cosmeticName in ipairs(ULTRA_COSMETIC_TOP_FOLDERS) do
 						if name == cosmeticName then self:Detach(child, self.detached, self.detachedSet); break end
@@ -2536,7 +2584,11 @@ do
 				if tf and tf.list then tf.list[fn] = nil end
 			end
 			table.clear(self.maxAltHooks)
-			self:RestoreEnv()
+			if self.ultraRequested then
+				self:Set(true)
+			else
+				self:RestoreEnv()
+			end
 			return
 		end
 
@@ -2875,6 +2927,7 @@ do
 	end
 
 	function ultraAntiLag:Shutdown()
+		self.ultraRequested = false
 		self:SetNoRenderChat(false)
 		self:SetMaxAlt(false)
 		self:Set(false)
@@ -2921,6 +2974,7 @@ local ui = {}
 do
 local ui=ui -- Keep pending UI callbacks safe if the upstream shutdown clears its ui variable.
 ui.viDictionary = {
+ ["Hides token and balloon visuals and reduces effects. Token and balloon tracking still runs. Ultra resumes when Max Alt is turned off."]="Ẩn hình token, bóng và giảm hiệu ứng. Farm token và farm dưới bóng vẫn chạy. Ultra tự bật lại khi tắt Max Alt nếu ô Ultra còn tick.",
  ["Max Alt Anti-Lag (Virtual Tokens & FX)"]="Max Alt Anti-Lag (token và hiệu ứng ảo)",
  ["Old Atlas+ max CPU/RAM mode for alts: virtualizes tokens, particles, duped tokens & marks (stops CollectiblesAnimator.Update & LocalFX spam) and destroys bees/flowers/decorations while keeping combos, precision, duped smileys, flames, and player positions working."]="Chế độ giảm tải CPU/RAM cho acc phụ. Xử lý token, hiệu ứng, token duped và mark theo dạng ảo, đồng thời gỡ ong, hoa và đồ trang trí phía client. Combo, Precision, Smiley duped, Flame và vị trí người chơi vẫn hoạt động.",
  ["Optimal Flame Refreshing"]="Làm mới Flame tối ưu",
@@ -5385,7 +5439,7 @@ do
 		end
 	end))
 
-	local title = "Atlas+ [VI5.1]"
+	local title = "Atlas+ [VI5.2]"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -74092,13 +74146,17 @@ Are you sure you want to enable it?]])
 					saveConfig()
 				end
 
+				local antiLagReady = false
 				antiLagFolder.AddSwitch("Ultra Anti-Lag", function(enabled)
-					ultraAntiLag:Set(enabled)
-				end, "antilag", "ultra", { Tooltip = "Maximum FPS boost: disables shadows/fog/IBL/post-FX/PollenPopUps, detaches bees & cosmetic map decos, hides flowers/balloons/other players/particles, skips cosmetic collect arcs & VFX, disables flame particle rendering (flame data kept), hides other players' name tags, and hides PlayerList/Emotes CoreGui without touching gameplay tokens, marks, crosshairs, combos, blooms, petals, flames, or player positions." })
+					if antiLagReady then ultraAntiLag:SetUltra(enabled) end
+				end, "antilag", "ultra", { Tooltip = "Hides token and balloon visuals and reduces effects. Token and balloon tracking still runs. Ultra resumes when Max Alt is turned off." })
 
 				antiLagFolder.AddSwitch("Max Alt Anti-Lag (Virtual Tokens & FX)", function(enabled)
 					ultraAntiLag:SetMaxAlt(enabled)
 				end, "antilag", "maxalt", { Hook = true, Tooltip = "Old Atlas+ max CPU/RAM mode for alts: virtualizes tokens, particles, duped tokens & marks (stops CollectiblesAnimator.Update & LocalFX spam) and destroys bees/flowers/decorations while keeping combos, precision, duped smileys, flames, and player positions working." })
+
+				antiLagReady = true
+				ultraAntiLag:SetUltra(cfg.antilag.ultra)
 
 				antiLagFolder.AddSwitch("Disable 3D Rendering (AFK black screen)", function(n)
 					RunService:Set3dRenderingEnabled(not n)
@@ -74123,7 +74181,7 @@ Are you sure you want to enable it?]])
 					end
 				end, "antilag", "norender")
 
-				antiLagFolder.AddLabel("Safe FPS boost: preserves tokens, marks, crosshairs, combos, blooms, petals, flames & player positions")
+				antiLagFolder.AddLabel("Ultra ẩn hình token và bóng. Farm token và farm dưới bóng vẫn dùng dữ liệu gốc.")
 
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
