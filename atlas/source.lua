@@ -57,7 +57,7 @@ end
 
 local cfg = {
 	prioritization = { enabled = true, order = {} },
-	coconutteam = {enabled=false,fast=false,followmain=true,url="",key="",main="None",alt1="None",alt2="None",catcher1="None",catcher2="None",catcher3="None",field="",outsidefield="Coconut Field",mainassist=3,maxspeed=120},
+	coconutcombo = { enabled = false, catchall = false, main = "None", mainevery = 3, maxspeed = 180 },
 	vars = {
 		walkspeedenabled = false,
 		walkspeed = 45,
@@ -88,10 +88,8 @@ local cfg = {
 		scorchingscore = 0,
 		autoguidingstar = false,
 		guidingfieldblacklist = false,
-		smileytime = 4,
-		farmcombococonuts = true,
-		combofield = false,
-		comboamount = 0,
+		smileytime = 1,
+		smileymigrated = false,
 		farmblooms = false,
 		farmpetals = true,
 		farmbubbles = false,
@@ -109,6 +107,7 @@ local cfg = {
 		precisionupkeep = true,
 		farmprecisemark = true,
 		trackprecise = false,
+		precisionmigrated = false,
 		precisemin = 30,
 		farmpuppyball = true,
 		farmshowers = true,
@@ -181,6 +180,9 @@ local cfg = {
 		polarbear = false,
 	},
 	antilag = {
+		ultra = false,
+		maxalt = false,
+		migrated = false,
 		aggressivevisuals = false,
 		visualeffects = false,
 		tokens = false,
@@ -348,6 +350,8 @@ local cfg = {
 		gbubbles = false,
 		fires = false,
 		refresh = false,
+		optimalflames = false,
+		flamemigrated = false,
 		blooms = false,
 		center = false,
 		shiftlock = false,
@@ -708,6 +712,7 @@ function smoothMovement:Reset()
 end
 
 function smoothMovement:MoveTo(goal)
+	if self.comboController and self.comboController:BlocksMove(goal) then self.goal=nil; return false end
 	local humanoid, root = getHumanoid(), getRootPart()
 	local now = os.clock()
 	local old = self.goal
@@ -730,13 +735,14 @@ function smoothMovement:Roam(makeGoal, allowed)
 		local dx, dz = route.goal.X - root.Position.X, route.goal.Z - root.Position.Z
 		local squared = dx*dx + dz*dz
 		if squared < route.best - 0.04 then route.best, route.progressAt = squared, now end
-		if squared <= 4 or not allowed(route.goal) or now - route.progressAt > 0.8 or now > route.deadline then
+		local restricted = self.comboController and (self.comboController:IsRestrictedZone(route.goal) or self.comboController:PathCrossesRestrictedZone(root.Position, route.goal))
+		if squared <= 4 or not allowed(route.goal) or restricted or now - route.progressAt > 0.8 or now > route.deadline then
 			self.roam, route = nil, nil
 		end
 	end
 	if not route then
 		local goal = makeGoal()
-		if not goal or not allowed(goal) then return end
+		if not goal or not allowed(goal) or (self.comboController and (self.comboController:IsRestrictedZone(goal) or self.comboController:PathCrossesRestrictedZone(root.Position, goal))) then return end
 		local dx, dz = goal.X - root.Position.X, goal.Z - root.Position.Z
 		local squared = dx*dx + dz*dz
 		if squared <= 4 then return end
@@ -1137,31 +1143,44 @@ local connections = { list = {}, closed = false }
 
 gameApi.SetupSecureCall = function()
 	if not secureCall then
-		secureCall = newcclosure(function(n, ...)
-			local Z, p
-			local q
-			threadCount += 1
-
-			threads:Add(threadCount, function(...)
+		if getthreadidentity and setthreadidentity then
+			local function finish(prev, ok, ...)
+				setthreadidentity(prev)
+				if not ok then error((...), 2) end
+				return ...
+			end
+			secureCall = function(n, ...)
+				local prev = getthreadidentity()
 				setthreadidentity(5)
-
-				Z, p = pcall(function(...)
-					return table.pack(n(...))
-				end, ...)
-
-				q = true
-			end, nil, ...)
-
-			while not q do
-				task.wait()
+				return finish(prev, pcall(n, ...))
 			end
+		else
+			secureCall = newcclosure(function(n, ...)
+				local Z, p
+				local q
+				threadCount += 1
 
-			if not Z then
-				error(p)
-			end
+				threads:Add(threadCount, function(...)
+					setthreadidentity(5)
 
-			return table.unpack(p, 1, p.n)
-		end)
+					Z, p = pcall(function(...)
+						return table.pack(n(...))
+					end, ...)
+
+					q = true
+				end, nil, ...)
+
+				while not q do
+					task.wait()
+				end
+
+				if not Z then
+					error(p)
+				end
+
+				return table.unpack(p, 1, p.n)
+			end)
+		end
 	end
 end
 
@@ -1195,6 +1214,32 @@ gameApi.Setup = function(api)
 	api.Shops = require(activatables.Shops).ButtonEffect
 	api.Toys = require(activatables.Toys).ButtonEffect
 	api.ToysText = require(activatables.Toys).ButtonText
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("CollectiblesAnimator")
+		if m then local req = require(m); if type(req) == "table" then api.CollectiblesAnimator = req end end
+	end)
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("LocalFX")
+		if m then local req = require(m); if type(req) == "table" then api.LocalFXModule = req end end
+	end)
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("LocalAmulets")
+		if m then local req = require(m); if type(req) == "table" then api.LocalAmulets = req end end
+	end)
+	pcall(function()
+		local m = ReplicatedStorage:FindFirstChild("DupedTokensAnimator")
+		if m then local req = require(m); if type(req) == "table" then api.DupedTokensAnimator = req end end
+	end)
+	pcall(function()
+		local cs = ReplicatedStorage:FindFirstChild("ClientScripts")
+		local ls = cs and cs:FindFirstChild("Listeners")
+		local m = ls and ls:FindFirstChild("StationsListener")
+		if m then local req = require(m); if type(req) == "table" then api.StationsListener = req end end
+	end)
+	pcall(function()
+		local ev = api.Events and api.Events:FindFirstChild("PlayerSettingsEvent")
+		if ev then api.PlayerSettingsEvent = ev end
+	end)
 	secureCall(api.LocalCollect)
 
 	if type(debug.getupvalue(api.LocalPlanters, 1)) ~= "table" then
@@ -1216,6 +1261,20 @@ end
 
 gameApi.CacheSet = function(api, ...)
 	return secureCall(api.ClientStatCache.Set, nil, ...)
+end
+
+gameApi.CachedBuffTile = function(api, name)
+	local cache = api._buffTileCache
+	if not cache then cache = {}; api._buffTileCache = cache end
+	local now = os.clock()
+	local entry = cache[name]
+	if entry and now - entry.t < 0.25 then
+		return entry.v or nil
+	end
+	local value = secureCall(api.BuffTile, name)
+	if entry then entry.t, entry.v = now, (value or false)
+	else cache[name] = { t = now, v = value or false } end
+	return value
 end
 
 gameApi.Event = function(api, eventName, ...)
@@ -1561,6 +1620,7 @@ function visualOptimizer:Release(object)
 	local properties = self.originals[object]
 	if not properties then return end
 	self.originals[object] = nil
+	if not object.Parent then return end
 	for property, value in pairs(properties) do pcall(function() object[property]=value end) end
 end
 
@@ -1622,10 +1682,7 @@ function visualOptimizer:Apply(object)
 	end
 end
 
-function visualOptimizer:Set(mode, enabled)
-	enabled=enabled==true
-	if (self.modes[mode]==true)==enabled then return end
-	self.modes[mode]=enabled
+function visualOptimizer:Refresh()
 	threads:Cancel("visualOptimizerScan")
 	connections:Cancel("visualOptimizerWorkspace")
 	connections:Cancel("visualOptimizerLighting")
@@ -1659,6 +1716,25 @@ function visualOptimizer:Set(mode, enabled)
 	end)
 end
 
+function visualOptimizer:Set(mode, enabled)
+	enabled=enabled==true
+	if (self.modes[mode]==true)==enabled then return end
+	self.modes[mode]=enabled
+	self:Refresh()
+end
+
+function visualOptimizer:SetMany(modes)
+	local changed=false
+	for mode, enabled in pairs(modes) do
+		local flag=enabled==true
+		if (self.modes[mode]==true)~=flag then
+			self.modes[mode]=flag
+			changed=true
+		end
+	end
+	if changed then self:Refresh() end
+end
+
 function visualOptimizer:Shutdown()
 	threads:Cancel("visualOptimizerScan")
 	connections:Cancel("visualOptimizerWorkspace")
@@ -1667,6 +1743,1142 @@ function visualOptimizer:Shutdown()
 	connections:Cancel("visualOptimizerLightingRemoving")
 	self:Restore()
 	table.clear(self.modes)
+end
+
+local COSMETIC_LOCAL_FX = {
+	AquaWave = true,
+	BeamShot = true,
+	BubbleBloatCollect = true,
+	DiamondDrain = true,
+	EggShield = true,
+	FallingCoal = true,
+	FieldRectPulses = true,
+	GoldenRake = true,
+	GummyStar = true,
+	Gummyball = true,
+	HoneyHammer = true,
+	OrbExplode = true,
+	PartyPopper = true,
+	PetalShuriken = true,
+	PorcelainDipperAbility = true,
+	RectPulse = true,
+	RingPulse = true,
+	SnowballThrow = true,
+	SnowflakeBreeze = true,
+	SpotlightBeam = true,
+	StarSaw = true,
+	SweepArch = true,
+	WaterRipple = true,
+}
+
+local ULTRA_COSMETIC_TOP_FOLDERS = {
+	"Amulets", "Shell Amulets", "Stickbug Amulets", "BallArrowFolder", "BoostBalls",
+	"Campsite", "ClassicMinigame", "Cubs", "Faces", "FieldDecos", "Frogs", "Goo",
+	"TheGamesEvent", "TheGames_WideBanners",
+}
+
+local ULTRA_DECO_CHILD_NAMES = {
+	"35ZoneCave", "BubbleWandChimney", "TreatBooth", "SpiderCave",
+	"Petal Shop", "JumpGames", "PEggMaze",
+}
+
+local function extractLocalFxName(a, b)
+	if type(a) == "string" then return a end
+	if type(b) == "string" then return b end
+	return nil
+end
+
+local ultraAntiLag = {
+	modes = {"main", "aggressive", "effects", "textures", "decorations", "bees", "frogs", "flowers", "balloons", "players"},
+	enabled = false,
+	maxAlt = false,
+	savedProps = {},
+	savedEnvProps = {},
+	savedTransientProps = setmetatable({}, { __mode = "k" }),
+	savedParticleFX = setmetatable({}, { __mode = "k" }),
+	detached = {},
+	detachedSet = {},
+	detachedBees = {},
+	detachedBeeSet = {},
+	playerConns = {},
+	playerChars = {},
+	wrapped = {},
+	maxAltHooks = {},
+	maxAltPlayerConns = {},
+	maxAltPlayerChars = {},
+	savedLighting = nil,
+	savedTerrain = nil,
+	savedQuality = nil,
+	savedRenderQuality = nil,
+	savedPollenPopUp = nil,
+	pollenPopUpChanged = false,
+	savedCoreGui = nil,
+	savedChatCoreGui = nil,
+}
+
+do
+	local function readProp(o, p) return o[p] end
+	local function writeProp(o, p, v) o[p] = v end
+	local function setParent(o, p) o.Parent = p end
+	local function clearFX(o) o:Clear() end
+	local function rawDestroy(o) o:Destroy() end
+	local function destroyInst(o)
+		if o and pcall(readProp, o, "Parent") and o.Parent then
+			pcall(rawDestroy, o)
+		end
+	end
+	local function isBloomParticle(desc)
+		local cur = desc
+		while cur and cur ~= workspace do
+			local n = cur.Name
+			if n == "PetalPart" or n == "PoppablePlants" or (type(n) == "string" and string.find(n, "Bloom", 1, true) ~= nil) then
+				return true
+			end
+			cur = cur.Parent
+		end
+		return false
+	end
+
+	local MAX_ALT_DESTROY_TOP = {
+		"Amulets", "Shell Amulets", "Stickbug Amulets", "BallArrowFolder", "BoostBalls",
+		"Campsite", "ClassicMinigame", "Cubs", "Faces", "FieldDecos", "Frame", "Frogs",
+		"Goo", "Paths", "Invisible Walls", "Leaderboards", "Territories", "TheGamesEvent",
+		"TheGames_WideBanners", "Bee Bear Hive", "Noob Bear", "OnettNPC", "Pro Bear",
+		"Top Bear", "BuckoAtHQ", "RileyAtHQ", "Honey", "Lion",
+	}
+	local MAX_ALT_DESTROY_TOP_SET = {}
+	for _, n in ipairs(MAX_ALT_DESTROY_TOP) do MAX_ALT_DESTROY_TOP_SET[n] = true end
+
+	function ultraAntiLag:Remember(tbl, object, property, value)
+		local ok, previous = pcall(readProp, object, property)
+		if not ok or previous == value then return end
+		local saved = tbl[object]
+		if not saved then saved = {}; tbl[object] = saved end
+		if saved[property] == nil then saved[property] = previous end
+		pcall(writeProp, object, property, value)
+	end
+
+	function ultraAntiLag:RestoreTable(tbl)
+		for object, properties in pairs(tbl) do
+			if object and (typeof(object) ~= "Instance" or object.Parent) then
+				for property, value in pairs(properties) do
+					pcall(writeProp, object, property, value)
+				end
+			end
+		end
+		table.clear(tbl)
+	end
+
+	function ultraAntiLag:Detach(inst, list, set)
+		if not inst or set[inst] then return end
+		local okParent, origParent = pcall(readProp, inst, "Parent")
+		if not okParent or not origParent then return end
+		set[inst] = true
+		list[#list + 1] = { inst = inst, parent = origParent }
+		pcall(setParent, inst, nil)
+	end
+
+	function ultraAntiLag:RestoreList(list, set)
+		for i = #list, 1, -1 do
+			local entry = list[i]
+			if entry.inst and entry.parent and (typeof(entry.parent) ~= "Instance" or entry.parent.Parent) then
+				pcall(setParent, entry.inst, entry.parent)
+			end
+		end
+		table.clear(list)
+		table.clear(set)
+	end
+
+	function ultraAntiLag:IsProtectedVisual(object)
+		local ancestor = object
+		while ancestor and ancestor ~= workspace do
+			local name = ancestor.Name
+			if visualOptimizer.protected[name] and name ~= "Balloons" then return true end
+			if string.find(name, "Sign", 1, true) then return true end
+			ancestor = ancestor.Parent
+		end
+		return false
+	end
+
+	function ultraAntiLag:ApplyStaticObject(object, isFlowers, hideParts)
+		if not self.enabled or not object or not object.Parent then return end
+		if object:IsA("BasePart") then
+			if isFlowers then
+				self:Remember(self.savedProps, object, "CastShadow", false)
+				self:Remember(self.savedProps, object, "Reflectance", 0)
+				self:Remember(self.savedProps, object, "LocalTransparencyModifier", 1)
+				return
+			end
+			local okMat, mat = pcall(readProp, object, "Material")
+			if okMat and (mat == Enum.Material.Neon or mat == Enum.Material.ForceField or mat == Enum.Material.Glass) then return end
+			self:Remember(self.savedProps, object, "CastShadow", false)
+			self:Remember(self.savedProps, object, "Reflectance", 0)
+			self:Remember(self.savedProps, object, "Material", Enum.Material.SmoothPlastic)
+			if not self:IsProtectedVisual(object) then
+				if hideParts then self:Remember(self.savedProps, object, "LocalTransparencyModifier", 1) end
+				if object:IsA("MeshPart") then self:Remember(self.savedProps, object, "TextureID", "") end
+			end
+		elseif object:IsA("Decal") or object:IsA("Texture") then
+			if isFlowers then
+				self:Remember(self.savedProps, object, "Transparency", 1)
+			elseif not self:IsProtectedVisual(object) then
+				self:Remember(self.savedProps, object, "Texture", "")
+				self:Remember(self.savedProps, object, "Transparency", 1)
+			end
+		elseif object:IsA("SpecialMesh") then
+			if not isFlowers and not self:IsProtectedVisual(object) then
+				self:Remember(self.savedProps, object, "TextureId", "")
+			end
+		elseif object:IsA("SurfaceAppearance") then
+			if not isFlowers and not self:IsProtectedVisual(object) then
+				for _, prop in ipairs({"ColorMap", "MetalnessMap", "NormalMap", "RoughnessMap"}) do
+					self:Remember(self.savedProps, object, prop, "")
+				end
+			end
+		elseif object:IsA("ParticleEmitter") or object:IsA("Trail") or object:IsA("Beam") then
+			local n = object.Name
+			if n == "LeafBurst" or n == "Sparkles" or n == "FireParticles" or n == "PuffshroomSpores" then return end
+			if not self:IsProtectedVisual(object) then
+				self:Remember(self.savedProps, object, "Enabled", false)
+				if object:IsA("ParticleEmitter") or object:IsA("Trail") then pcall(clearFX, object) end
+			end
+		elseif object:IsA("Light") then
+			if not self:IsProtectedVisual(object) then
+				self:Remember(self.savedProps, object, "Enabled", false)
+			end
+		end
+	end
+
+	function ultraAntiLag:HideBalloonModel(model)
+		if not self.enabled or not model or not model.Parent then return end
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				self:Remember(self.savedTransientProps, desc, "LocalTransparencyModifier", 1)
+				self:Remember(self.savedTransientProps, desc, "CastShadow", false)
+			elseif desc:IsA("Decal") or desc:IsA("Texture") then
+				self:Remember(self.savedTransientProps, desc, "Transparency", 1)
+			elseif desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Light") then
+				self:Remember(self.savedTransientProps, desc, "Enabled", false)
+			end
+		end
+	end
+
+	function ultraAntiLag:SyncParticleFX(desc)
+		if not self.enabled or not desc or not desc.Parent or isBloomParticle(desc) then return end
+		if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Light") or desc:IsA("Fire") or desc:IsA("Smoke") then
+			if self.savedParticleFX[desc] == nil then
+				local ok, wasOn = pcall(readProp, desc, "Enabled")
+				if ok then self.savedParticleFX[desc] = wasOn end
+			end
+			pcall(writeProp, desc, "Enabled", false)
+			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") then pcall(clearFX, desc) end
+		end
+	end
+
+	function ultraAntiLag:HideAmuletModel(obj)
+		if not self.enabled or not obj or not obj.Parent then return end
+		local apply = function(d)
+			if d:IsA("BasePart") then
+				self:Remember(self.savedTransientProps, d, "LocalTransparencyModifier", 1)
+				self:Remember(self.savedTransientProps, d, "CastShadow", false)
+			elseif d:IsA("Decal") or d:IsA("Texture") then
+				self:Remember(self.savedTransientProps, d, "Transparency", 1)
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Light") then
+				self:Remember(self.savedTransientProps, d, "Enabled", false)
+			end
+		end
+		apply(obj)
+		for _, d in ipairs(obj:GetDescendants()) do apply(d) end
+	end
+
+	function ultraAntiLag:HideCharacterVisuals(char, isLocal)
+		if not self.enabled or not char or not char.Parent then return end
+		local function apply(d)
+			if isLocal then
+				if d.Parent == char and type(d.Name) == "string" and string.find(string.lower(d.Name), "amulet", 1, true) then
+					self:HideAmuletModel(d)
+				end
+				return
+			end
+			if d:IsA("BasePart") then
+				self:Remember(self.savedTransientProps, d, "LocalTransparencyModifier", 1)
+				self:Remember(self.savedTransientProps, d, "CastShadow", false)
+			elseif d:IsA("Decal") or d:IsA("Texture") then
+				self:Remember(self.savedTransientProps, d, "Transparency", 1)
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Sparkles") or d:IsA("Light") then
+				self:Remember(self.savedTransientProps, d, "Enabled", false)
+			elseif d:IsA("Humanoid") then
+				self:Remember(self.savedTransientProps, d, "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None)
+			end
+		end
+		for _, d in ipairs(char:GetDescendants()) do apply(d) end
+		local key = "ultraAntiLagCharDesc:" .. tostring(char)
+		if not connections:Get(key) and char.DescendantAdded then
+			connections:Add(key, char.DescendantAdded:Connect(function(d)
+				if self.enabled then apply(d) end
+			end))
+		end
+	end
+
+	function ultraAntiLag:WatchPlayer(player)
+		if not player or self.playerConns[player] then return end
+		local isLocal = (player == localPlayer)
+		self.playerConns[player] = true
+		if player.Character then
+			self.playerChars[player] = player.Character
+			self:HideCharacterVisuals(player.Character, isLocal)
+		end
+		if player.CharacterAdded then
+			connections:Add("ultraAntiLagCharAdded:" .. tostring(player), player.CharacterAdded:Connect(function(char)
+				local prevChar = self.playerChars[player]
+				if prevChar and prevChar ~= char then
+					connections:Cancel("ultraAntiLagCharDesc:" .. tostring(prevChar))
+				end
+				self.playerChars[player] = char
+				if self.enabled then self:HideCharacterVisuals(char, isLocal) end
+			end))
+		end
+		if player.CharacterRemoving then
+			connections:Add("ultraAntiLagCharRem:" .. tostring(player), player.CharacterRemoving:Connect(function(char)
+				if self.playerChars[player] == char then self.playerChars[player] = nil end
+				connections:Cancel("ultraAntiLagCharDesc:" .. tostring(char))
+			end))
+		end
+	end
+
+	function ultraAntiLag:WrapMethod(tbl, methodName, key, handler)
+		if self.wrapped[key] or type(tbl) ~= "table" or type(tbl[methodName]) ~= "function" then return end
+		local orig = tbl[methodName]
+		local wrapper = function(...)
+			local ok, res = pcall(handler, ...)
+			if ok and res == false then return nil end
+			return orig(...)
+		end
+		local okSet = pcall(writeProp, tbl, methodName, wrapper)
+		if okSet then
+			self.wrapped[key] = { tbl = tbl, method = methodName, orig = orig, wrapper = wrapper }
+		end
+	end
+
+	function ultraAntiLag:UnwrapAll()
+		for key, rec in pairs(self.wrapped) do
+			if rec.tbl and rec.tbl[rec.method] == rec.wrapper then
+				pcall(writeProp, rec.tbl, rec.method, rec.orig)
+			end
+			self.wrapped[key] = nil
+		end
+	end
+
+	function ultraAntiLag:PruneBees()
+		if not self.enabled or #self.detachedBees == 0 then return end
+		for i = #self.detachedBees, 1, -1 do
+			local entry = self.detachedBees[i]
+			local inst = entry.inst
+			local drop = (not inst)
+			if not drop and inst.FindFirstChild then
+				local ownerVal = inst:FindFirstChild("Owner")
+				if ownerVal and ownerVal:IsA("ObjectValue") and (not ownerVal.Value or not ownerVal.Value.Parent) then
+					drop = true
+				end
+			end
+			if drop then
+				self.detachedBeeSet[inst] = nil
+				table.remove(self.detachedBees, i)
+			end
+		end
+	end
+
+	function ultraAntiLag:PruneTransient()
+		for inst in pairs(self.savedTransientProps) do
+			if typeof(inst) == "Instance" and not inst.Parent then
+				self.savedTransientProps[inst] = nil
+			end
+		end
+		for inst in pairs(self.savedParticleFX) do
+			if typeof(inst) == "Instance" and not inst.Parent then
+				self.savedParticleFX[inst] = nil
+			end
+		end
+	end
+
+	function ultraAntiLag:ApplyEnv()
+		if not self.savedQuality then
+			pcall(function()
+				local gameSettings = UserSettings():GetService("UserGameSettings")
+				self.savedQuality = gameSettings.SavedQualityLevel
+				gameSettings.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+			end)
+		end
+		if not self.savedRenderQuality then
+			pcall(function()
+				local renderSettings = settings().Rendering
+				self.savedRenderQuality = renderSettings.QualityLevel
+				renderSettings.QualityLevel = Enum.QualityLevel.Level01
+			end)
+		end
+		if Lighting and not self.savedLighting then
+			local okL, gs, fe, fs = pcall(function() return Lighting.GlobalShadows, Lighting.FogEnd, Lighting.FogStart end)
+			local saved = okL and { GlobalShadows = gs, FogEnd = fe, FogStart = fs } or {}
+			pcall(function() saved.EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale end)
+			pcall(function() saved.EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale end)
+			pcall(function() saved.ShadowSoftness = Lighting.ShadowSoftness end)
+			self.savedLighting = saved
+			pcall(function()
+				Lighting.GlobalShadows = false
+				Lighting.FogStart = 1e9
+				Lighting.FogEnd = 1e9
+				if saved.EnvironmentSpecularScale ~= nil then Lighting.EnvironmentSpecularScale = 0 end
+				if saved.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = 0 end
+				if saved.ShadowSoftness ~= nil then Lighting.ShadowSoftness = 0 end
+			end)
+			for _, eff in ipairs(Lighting:GetChildren()) do
+				if eff:IsA("PostEffect") then
+					self:Remember(self.savedEnvProps, eff, "Enabled", false)
+				elseif eff:IsA("Atmosphere") then
+					self:Remember(self.savedEnvProps, eff, "Density", 0)
+				end
+			end
+			if Lighting.Changed and not connections:Get("ultraAntiLagLighting") then
+				connections:Add("ultraAntiLagLighting", Lighting.Changed:Connect(function(prop)
+					if not self.enabled and not self.maxAlt then return end
+					if prop == "GlobalShadows" or prop == "FogEnd" or prop == "FogStart"
+						or prop == "EnvironmentSpecularScale" or prop == "EnvironmentDiffuseScale" then
+						pcall(function()
+							if Lighting.GlobalShadows ~= false then Lighting.GlobalShadows = false end
+							if Lighting.FogEnd < 1e8 then Lighting.FogEnd = 1e9 end
+							if Lighting.FogStart < 1e8 then Lighting.FogStart = 1e9 end
+							if saved.EnvironmentSpecularScale ~= nil and Lighting.EnvironmentSpecularScale ~= 0 then Lighting.EnvironmentSpecularScale = 0 end
+							if saved.EnvironmentDiffuseScale ~= nil and Lighting.EnvironmentDiffuseScale ~= 0 then Lighting.EnvironmentDiffuseScale = 0 end
+						end)
+					end
+				end))
+			end
+		end
+		if not self.savedTerrain then
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				local okT, ws, wsp, wr = pcall(function() return terrain.WaterWaveSize, terrain.WaterWaveSpeed, terrain.WaterReflectance end)
+				local tSaved = okT and { WaterWaveSize = ws, WaterWaveSpeed = wsp, WaterReflectance = wr } or {}
+				pcall(function() tSaved.WaterTransparency = terrain.WaterTransparency end)
+				pcall(function() tSaved.Decoration = terrain.Decoration end)
+				self.savedTerrain = tSaved
+				pcall(function()
+					terrain.WaterWaveSize = 0
+					terrain.WaterWaveSpeed = 0
+					terrain.WaterReflectance = 0
+					if tSaved.WaterTransparency ~= nil then terrain.WaterTransparency = 0 end
+					if tSaved.Decoration ~= nil then terrain.Decoration = false end
+				end)
+				for _, child in ipairs(terrain:GetChildren()) do
+					if child:IsA("Clouds") then self:Remember(self.savedEnvProps, child, "Enabled", false) end
+				end
+			end
+		end
+		if StarterGui and not self.savedCoreGui then
+			local savedCore = {}
+			for _, name in ipairs({ "PlayerList", "EmotesMenu" }) do
+				local coreType = Enum.CoreGuiType[name]
+				local okGet, wasOn = pcall(function() return StarterGui:GetCoreGuiEnabled(coreType) end)
+				if okGet and wasOn then
+					savedCore[name] = true
+					pcall(function() StarterGui:SetCoreGuiEnabled(coreType, false) end)
+				end
+			end
+			self.savedCoreGui = savedCore
+		end
+		if not self.pollenPopUpChanged and gameApi.PlayerSettingsEvent and gameApi.ClientStatCache then
+			local okPop, curPopUp = pcall(function() return gameApi:Cache({ "Settings", "PollenPopUps" }) end)
+			if okPop and curPopUp ~= false then
+				self.savedPollenPopUp = (curPopUp == nil and true or curPopUp)
+				self.pollenPopUpChanged = true
+				pcall(secureCall, gameApi.PlayerSettingsEvent.FireServer, gameApi.PlayerSettingsEvent, "PollenPopUps", false)
+			end
+		end
+	end
+
+	function ultraAntiLag:RestoreEnv()
+		if self.enabled or self.maxAlt then return end
+		connections:Cancel("ultraAntiLagLighting")
+		self:RestoreTable(self.savedEnvProps)
+		if self.savedLighting and Lighting then
+			local l = self.savedLighting
+			self.savedLighting = nil
+			pcall(function()
+				Lighting.GlobalShadows = l.GlobalShadows
+				Lighting.FogEnd = l.FogEnd
+				Lighting.FogStart = l.FogStart
+				if l.EnvironmentSpecularScale ~= nil then Lighting.EnvironmentSpecularScale = l.EnvironmentSpecularScale end
+				if l.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = l.EnvironmentDiffuseScale end
+				if l.ShadowSoftness ~= nil then Lighting.ShadowSoftness = l.ShadowSoftness end
+			end)
+		end
+		if self.savedTerrain then
+			local t = self.savedTerrain
+			self.savedTerrain = nil
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				pcall(function()
+					terrain.WaterWaveSize = t.WaterWaveSize
+					terrain.WaterWaveSpeed = t.WaterWaveSpeed
+					terrain.WaterReflectance = t.WaterReflectance
+					if t.WaterTransparency ~= nil then terrain.WaterTransparency = t.WaterTransparency end
+					if t.Decoration ~= nil then terrain.Decoration = t.Decoration end
+				end)
+			end
+		end
+		if self.savedRenderQuality ~= nil then
+			local prev = self.savedRenderQuality
+			self.savedRenderQuality = nil
+			pcall(function() settings().Rendering.QualityLevel = prev end)
+		end
+		if self.savedQuality ~= nil then
+			local prev = self.savedQuality
+			self.savedQuality = nil
+			pcall(function() UserSettings():GetService("UserGameSettings").SavedQualityLevel = prev end)
+		end
+		if self.savedCoreGui and StarterGui then
+			for name in pairs(self.savedCoreGui) do
+				pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType[name], true) end)
+			end
+		end
+		self.savedCoreGui = nil
+		if self.pollenPopUpChanged then
+			local prevPopUp = self.savedPollenPopUp ~= false
+			self.pollenPopUpChanged = false
+			self.savedPollenPopUp = nil
+			if gameApi.PlayerSettingsEvent then
+				pcall(secureCall, gameApi.PlayerSettingsEvent.FireServer, gameApi.PlayerSettingsEvent, "PollenPopUps", prevPopUp)
+			end
+		end
+	end
+
+	function ultraAntiLag:Set(enabled)
+		enabled = enabled == true
+		if self.enabled == enabled then return end
+		self.enabled = enabled
+		threads:Cancel("ultraAntiLagScan")
+		for _, id in ipairs({
+			"ultraAntiLagBees", "ultraAntiLagParticles", "ultraAntiLagFlames",
+			"ultraAntiLagBalloons", "ultraAntiLagBalloonsRoot", "ultraAntiLagPlayerAdded", "ultraAntiLagPlayerRemoving",
+			"ultraAntiLagWorkspaceChild",
+		}) do
+			connections:Cancel(id)
+		end
+		for player in pairs(self.playerConns) do
+			connections:Cancel("ultraAntiLagCharAdded:" .. tostring(player))
+			connections:Cancel("ultraAntiLagCharRem:" .. tostring(player))
+			local cachedChar = self.playerChars[player]
+			if cachedChar then connections:Cancel("ultraAntiLagCharDesc:" .. tostring(cachedChar)) end
+			if player.Character and player.Character ~= cachedChar then
+				connections:Cancel("ultraAntiLagCharDesc:" .. tostring(player.Character))
+			end
+		end
+		table.clear(self.playerConns)
+		table.clear(self.playerChars)
+
+		if not enabled then
+			self:UnwrapAll()
+			self:RestoreList(self.detachedBees, self.detachedBeeSet)
+			self:RestoreList(self.detached, self.detachedSet)
+			for inst, origOn in pairs(self.savedParticleFX) do
+				if inst and inst.Parent then pcall(writeProp, inst, "Enabled", origOn) end
+			end
+			table.clear(self.savedParticleFX)
+			self:RestoreTable(self.savedTransientProps)
+			self:RestoreTable(self.savedProps)
+			self:RestoreEnv()
+			return
+		end
+
+		self:ApplyEnv()
+		if self.maxAlt then return end
+
+		-- Detach purely cosmetic workspace containers and player bees (zero gameplay/raycast dependencies).
+		for _, name in ipairs(ULTRA_COSMETIC_TOP_FOLDERS) do
+			self:Detach(workspace:FindFirstChild(name), self.detached, self.detachedSet)
+		end
+		local map = workspace:FindFirstChild("Map")
+		if map then self:Detach(map:FindFirstChild("Fences"), self.detached, self.detachedSet) end
+		local hiveDeco = workspace:FindFirstChild("HiveDeco")
+		if hiveDeco then
+			self:Detach(hiveDeco:FindFirstChild("HiveModels"), self.detached, self.detachedSet)
+			self:Detach(hiveDeco:FindFirstChild("StickerCanvases"), self.detached, self.detachedSet)
+		end
+		local decorations = workspace:FindFirstChild("Decorations")
+		if decorations then
+			for _, name in ipairs(ULTRA_DECO_CHILD_NAMES) do
+				self:Detach(decorations:FindFirstChild(name), self.detached, self.detachedSet)
+			end
+			local misc = decorations:FindFirstChild("Misc")
+			if misc then
+				for _, child in ipairs(misc:GetChildren()) do
+					local n = child.Name
+					if string.find(n, "Blue Flower") or n == "Bamboo" or n == "Bush" or n == "Mushroom" then
+						self:Detach(child, self.detached, self.detachedSet)
+					end
+				end
+			end
+		end
+		local function bindBees(folder)
+			if not folder or connections:Get("ultraAntiLagBees") then return end
+			for _, child in ipairs(folder:GetChildren()) do
+				self:Detach(child, self.detachedBees, self.detachedBeeSet)
+			end
+			connections:Add("ultraAntiLagBees", folder.ChildAdded:Connect(function(child)
+				if not self.enabled then return end
+				task.defer(function()
+					if self.enabled and child.Parent == folder then
+						self:Detach(child, self.detachedBees, self.detachedBeeSet)
+					end
+				end)
+			end))
+		end
+		bindBees(workspace:FindFirstChild("Bees"))
+
+		local function bindParticles(folder)
+			if not folder or connections:Get("ultraAntiLagParticles") then return end
+			for _, desc in ipairs(folder:GetDescendants()) do self:SyncParticleFX(desc) end
+			if folder.DescendantAdded then
+				connections:Add("ultraAntiLagParticles", folder.DescendantAdded:Connect(function(desc)
+					if self.enabled then self:SyncParticleFX(desc) end
+				end))
+			end
+		end
+		bindParticles(workspace:FindFirstChild("Particles"))
+		local function bindFlames(folder)
+			if not folder or connections:Get("ultraAntiLagFlames") then return end
+			for _, desc in ipairs(folder:GetDescendants()) do self:SyncParticleFX(desc) end
+			if folder.DescendantAdded then
+				connections:Add("ultraAntiLagFlames", folder.DescendantAdded:Connect(function(desc)
+					if self.enabled then self:SyncParticleFX(desc) end
+				end))
+			end
+		end
+		bindFlames(workspace:FindFirstChild("PlayerFlames"))
+
+		local function bindFieldBalloons(fieldBalloons)
+			if not fieldBalloons or connections:Get("ultraAntiLagBalloons") then return end
+			for _, child in ipairs(fieldBalloons:GetChildren()) do self:HideBalloonModel(child) end
+			connections:Add("ultraAntiLagBalloons", fieldBalloons.ChildAdded:Connect(function(child)
+				if self.enabled then self:HideBalloonModel(child) end
+			end))
+		end
+		local function bindBalloons(balloons)
+			if not balloons then return end
+			bindFieldBalloons(balloons:FindFirstChild("FieldBalloons"))
+			if not connections:Get("ultraAntiLagBalloons") and not connections:Get("ultraAntiLagBalloonsRoot") and balloons.ChildAdded then
+				connections:Add("ultraAntiLagBalloonsRoot", balloons.ChildAdded:Connect(function(child)
+					if self.enabled and child.Name == "FieldBalloons" then
+						connections:Cancel("ultraAntiLagBalloonsRoot")
+						bindFieldBalloons(child)
+					end
+				end))
+			end
+		end
+		bindBalloons(workspace:FindFirstChild("Balloons"))
+
+		if workspace.ChildAdded then
+			connections:Add("ultraAntiLagWorkspaceChild", workspace.ChildAdded:Connect(function(child)
+				if not self.enabled then return end
+				local name = child.Name
+				if name == "Bees" then bindBees(child)
+				elseif name == "Particles" then bindParticles(child)
+				elseif name == "PlayerFlames" then bindFlames(child)
+				elseif name == "Balloons" then bindBalloons(child)
+				else
+					for _, cosmeticName in ipairs(ULTRA_COSMETIC_TOP_FOLDERS) do
+						if name == cosmeticName then self:Detach(child, self.detached, self.detachedSet); break end
+					end
+				end
+			end))
+		end
+
+		local playersService = getService("Players")
+		if playersService then
+			for _, p in ipairs(playersService:GetPlayers()) do self:WatchPlayer(p) end
+			if playersService.PlayerAdded then
+				connections:Add("ultraAntiLagPlayerAdded", playersService.PlayerAdded:Connect(function(p)
+					if self.enabled then self:WatchPlayer(p) end
+				end))
+			end
+			if playersService.PlayerRemoving then
+				connections:Add("ultraAntiLagPlayerRemoving", playersService.PlayerRemoving:Connect(function(p)
+					connections:Cancel("ultraAntiLagCharAdded:" .. tostring(p))
+					connections:Cancel("ultraAntiLagCharRem:" .. tostring(p))
+					self.playerConns[p] = nil
+					local cachedChar = self.playerChars[p]
+					self.playerChars[p] = nil
+					if cachedChar then connections:Cancel("ultraAntiLagCharDesc:" .. tostring(cachedChar)) end
+					if p.Character and p.Character ~= cachedChar then
+						connections:Cancel("ultraAntiLagCharDesc:" .. tostring(p.Character))
+					end
+				end))
+			end
+		end
+
+		-- Safe cosmetic-only method filters (never blocks tokens, marks, crosshairs, combos, blooms, petals, flames, or showers).
+		if gameApi.CollectiblesAnimator then
+			self:WrapMethod(gameApi.CollectiblesAnimator, "AnimateCollect", "collectAnim", function()
+				return not self.enabled
+			end)
+		end
+		if gameApi.LocalAmulets then
+			self:WrapMethod(gameApi.LocalAmulets, "CreatePlayerAmulets", "localAmulets", function()
+				return not self.enabled
+			end)
+		end
+		if gameApi.LocalFXModule then
+			self:WrapMethod(gameApi.LocalFXModule, "ClientRun", "cosmeticLocalFX", function(a, b)
+				if not self.enabled then return true end
+				local fxName = extractLocalFxName(a, b)
+				if fxName and COSMETIC_LOCAL_FX[fxName] then return false end
+				return true
+			end)
+		end
+
+		threads:Add("ultraAntiLagScan", function()
+			local targets = {
+				{ inst = workspace:FindFirstChild("Map"), flowers = false, hideParts = false },
+				{ inst = workspace:FindFirstChild("Decorations"), flowers = false, hideParts = true },
+				{ inst = workspace:FindFirstChild("Leaderboards"), flowers = false, hideParts = true },
+				{ inst = workspace:FindFirstChild("Flowers"), flowers = true, hideParts = true },
+			}
+			for _, target in ipairs(targets) do
+				local root = target.inst
+				if root and root.Parent and self.enabled then
+					local objects = root:GetDescendants()
+					for i = 1, #objects do
+						if not self.enabled then break end
+						local object = objects[i]
+						if object.Parent then self:ApplyStaticObject(object, target.flowers, target.hideParts) end
+						objects[i] = nil
+						if i % 150 == 0 then task.wait() end
+					end
+				end
+			end
+		end)
+	end
+
+	local function disableFXFast(desc)
+		if not desc or not desc.Parent or isBloomParticle(desc) then return end
+		if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Light") or desc:IsA("Fire") or desc:IsA("Smoke") then
+			pcall(writeProp, desc, "Enabled", false)
+			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") then pcall(clearFX, desc) end
+		end
+	end
+
+	local function hideCharFast(char, isLocal)
+		if not char or not char.Parent then return end
+		local function applyFast(d)
+			if isLocal then
+				if d.Parent == char and type(d.Name) == "string" and string.find(string.lower(d.Name), "amulet", 1, true) then
+					for _, sub in ipairs(d:GetDescendants()) do
+						if sub:IsA("BasePart") then
+							pcall(writeProp, sub, "LocalTransparencyModifier", 1)
+							pcall(writeProp, sub, "CastShadow", false)
+						elseif sub:IsA("Decal") or sub:IsA("Texture") then
+							pcall(writeProp, sub, "Transparency", 1)
+						elseif sub:IsA("ParticleEmitter") or sub:IsA("Trail") or sub:IsA("Beam") or sub:IsA("Light") then
+							pcall(writeProp, sub, "Enabled", false)
+						end
+					end
+				end
+				return
+			end
+			if d:IsA("BasePart") then
+				pcall(writeProp, d, "LocalTransparencyModifier", 1)
+				pcall(writeProp, d, "CastShadow", false)
+			elseif d:IsA("Decal") or d:IsA("Texture") then
+				pcall(writeProp, d, "Transparency", 1)
+			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Sparkles") or d:IsA("Light") then
+				pcall(writeProp, d, "Enabled", false)
+			elseif d:IsA("Humanoid") then
+				pcall(writeProp, d, "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None)
+			end
+		end
+		for _, d in ipairs(char:GetDescendants()) do applyFast(d) end
+		local key = "maxAltCharDesc:" .. tostring(char)
+		if not connections:Get(key) and char.DescendantAdded then
+			connections:Add(key, char.DescendantAdded:Connect(function(d)
+				if ultraAntiLag.maxAlt then applyFast(d) end
+			end))
+		end
+	end
+
+	function ultraAntiLag:SetMaxAlt(enabled)
+		enabled = enabled == true
+		if self.maxAlt == enabled then return end
+		self.maxAlt = enabled
+		for _, id in ipairs({
+			"maxAltBees", "maxAltParticles", "maxAltFlames",
+			"maxAltWorkspaceChild", "maxAltPlayerAdded", "maxAltPlayerRemoving",
+		}) do
+			connections:Cancel(id)
+		end
+		for player in pairs(self.maxAltPlayerConns) do
+			connections:Cancel("maxAltCharAdded:" .. tostring(player))
+			connections:Cancel("maxAltCharRem:" .. tostring(player))
+			local cachedChar = self.maxAltPlayerChars[player]
+			if cachedChar then connections:Cancel("maxAltCharDesc:" .. tostring(cachedChar)) end
+			if player.Character and player.Character ~= cachedChar then
+				connections:Cancel("maxAltCharDesc:" .. tostring(player.Character))
+			end
+		end
+		table.clear(self.maxAltPlayerConns)
+		table.clear(self.maxAltPlayerChars)
+
+		local tf = self.tokenFilter
+		local t = self.tracked
+		if not enabled then
+			state.precise = nil
+			for fn in pairs(self.maxAltHooks) do
+				if restorefunction then pcall(restorefunction, fn) end
+				if tf and tf.list then tf.list[fn] = nil end
+			end
+			table.clear(self.maxAltHooks)
+			self:RestoreEnv()
+			return
+		end
+
+		-- Clear heavy reversible tables when Max Alt Mode takes over.
+		if self.enabled then self:Set(false) end
+		self:ApplyEnv()
+
+		-- 1. Virtual hooks matching old Atlas+ (stops CollectiblesAnimator.Update & physical instance churn).
+		if hookfunction and isfunctionhooked and tf and t then
+			local function trackHook(fn)
+				self.maxAltHooks[fn] = true
+				if tf.list then tf.list[fn] = true end
+			end
+			local function tryHook(fn, makeReplacement)
+				if type(fn) ~= "function" then return false end
+				local okHooked, already = pcall(isfunctionhooked, fn)
+				if not okHooked then return false end
+				if already then return true end
+				local orig
+				local ok, errOrOrig = pcall(hookfunction, fn, makeReplacement(function(...)
+					return orig(...)
+				end))
+				if not ok then return false end
+				orig = errOrOrig
+				trackHook(fn)
+				return true
+			end
+
+			local ca = gameApi.CollectiblesAnimator
+			if not ca and ReplicatedStorage then
+				local ok, mod = pcall(function() return require(ReplicatedStorage:FindFirstChild("CollectiblesAnimator")) end)
+				if ok and type(mod) == "table" then ca = mod end
+			end
+			if type(ca) == "table" then
+				local caSpawnHooked = tryHook(ca.Spawn, function(orig)
+					return function(...)
+						if not self.maxAlt or not t or not ... then
+							return orig(...)
+						end
+						return tf.TokenSpawn(...)
+					end
+				end)
+				for _, mname in ipairs({ "AnimateCollect", "Destroy", "Update" }) do
+					tryHook(ca[mname], function(orig)
+						return function(...)
+							if not self.maxAlt then return orig(...) end
+						end
+					end)
+				end
+				if caSpawnHooked then
+					destroyInst(workspace:FindFirstChild("Collectibles"))
+					t.tokenlink = {}
+					t.tokens = {}
+				end
+			end
+
+			local amuletsMod = gameApi.LocalAmulets
+			if not amuletsMod and ReplicatedStorage then
+				local ok, mod = pcall(function() return require(ReplicatedStorage:FindFirstChild("LocalAmulets")) end)
+				if ok and type(mod) == "table" then amuletsMod = mod end
+			end
+			if type(amuletsMod) == "table" then
+				tryHook(amuletsMod.CreatePlayerAmulets, function(orig)
+					return function(...)
+						if not self.maxAlt then return orig(...) end
+					end
+				end)
+			end
+
+			local fxMod = gameApi.LocalFXModule
+			if not fxMod and ReplicatedStorage then
+				local ok, mod = pcall(function() return require(ReplicatedStorage:FindFirstChild("LocalFX")) end)
+				if ok and type(mod) == "table" then fxMod = mod end
+			end
+			if type(fxMod) == "table" then
+				if tryHook(fxMod.ClientRun, function(orig)
+					return function(...)
+						local u, y = ...
+						if not self.maxAlt or not u or not y or not t or tf:LocalFX(u, y) then
+							return orig(...)
+						end
+					end
+				end) then
+					state.precise = true
+				end
+			end
+
+			local dupMod = gameApi.DupedTokensAnimator
+			if not dupMod and ReplicatedStorage then
+				local ok, mod = pcall(function() return require(ReplicatedStorage:FindFirstChild("DupedTokensAnimator")) end)
+				if ok and type(mod) == "table" then dupMod = mod end
+			end
+			if type(dupMod) == "table" then
+				local dupSpawnHooked = tryHook(dupMod.Spawn, function(orig)
+					return function(H, ...)
+						if not self.maxAlt or not H or not t then return orig(H, ...) end
+						tf:DupedTokenSpawn(H)
+					end
+				end)
+				tryHook(dupMod.Destroy, function(orig)
+					return function(H, Z, ...)
+						if not self.maxAlt or not H or not t then return orig(H, Z, ...) end
+						tf.DupedTokenDestroy(H)
+					end
+				end)
+				tryHook(dupMod.Charge, function(orig)
+					return function(H, ...)
+						if not self.maxAlt or not H or not t then return orig(H, ...) end
+						tf.DupedTokenCharge(H)
+					end
+				end)
+				tryHook(dupMod.Uncharge, function(orig)
+					return function(O, ...)
+						if not self.maxAlt or not O or not t then return orig(O, ...) end
+						tf.DupedTokenUncharge(O)
+					end
+				end)
+				if dupSpawnHooked then
+					local cam = workspace.CurrentCamera
+					destroyInst(cam and cam:FindFirstChild("DupedTokens"))
+					t.dupedbear = {}
+					t.dupedsmiley = {}
+					t.dupedtokens = {}
+				end
+			end
+
+			local slMod = gameApi.StationsListener
+			if not slMod and ReplicatedStorage then
+				local ok, mod = pcall(function()
+					return require(ReplicatedStorage:FindFirstChild("ClientScripts"):FindFirstChild("Listeners"):FindFirstChild("StationsListener"))
+				end)
+				if ok and type(mod) == "table" then slMod = mod end
+			end
+			local acts = type(slMod) == "table" and slMod.Actions
+			if type(acts) == "table" then
+				local stSpawnHooked = tryHook(acts.Spawn, function(orig)
+					return function(u, ...)
+						if not self.maxAlt or not t then return orig(u, ...) end
+						tf.StationSpawn(u)
+					end
+				end)
+				tryHook(acts.AnimDestroy, function(orig)
+					return function(u, ...)
+						if not self.maxAlt or not t then return orig(u, ...) end
+						if type(u) == "table" and u.Id ~= nil then
+							t.precisemark[u.Id] = nil
+							t.marks[u.Id] = nil
+						end
+					end
+				end)
+				if stSpawnHooked then
+					destroyInst(workspace:FindFirstChild("Stations"))
+					t.precisemark = {}
+					t.marks = {}
+					if self.watchPreciseFX then self.watchPreciseFX(true) end
+				end
+			end
+		end
+
+		-- 2. Destructive zero-retention cleanup for Bees, Flowers, Decorations, Balloons, Particles, Flames.
+		local function bindAltBees(folder)
+			if not folder or connections:Get("maxAltBees") then return end
+			for _, child in ipairs(folder:GetChildren()) do destroyInst(child) end
+			connections:Add("maxAltBees", folder.ChildAdded:Connect(function(child)
+				if self.maxAlt then task.defer(destroyInst, child) end
+			end))
+		end
+		bindAltBees(workspace:FindFirstChild("Bees"))
+
+		if not cfg.autofarm.farmleaves and not cfg.autoquest.ants then
+			destroyInst(workspace:FindFirstChild("Flowers"))
+		end
+
+		for _, name in ipairs(MAX_ALT_DESTROY_TOP) do
+			destroyInst(workspace:FindFirstChild(name))
+		end
+		local map = workspace:FindFirstChild("Map")
+		if map then destroyInst(map:FindFirstChild("Fences")) end
+		local hiveDeco = workspace:FindFirstChild("HiveDeco")
+		if hiveDeco then
+			destroyInst(hiveDeco:FindFirstChild("HiveModels"))
+			destroyInst(hiveDeco:FindFirstChild("StickerCanvases"))
+		end
+		local hivePlatforms = workspace:FindFirstChild("HivePlatforms")
+		if hivePlatforms then
+			for _, plat in ipairs(hivePlatforms:GetChildren()) do
+				for _, child in ipairs(plat:GetChildren()) do
+					if child.Name == "Platform" then
+						pcall(writeProp, child, "CanCollide", false)
+					elseif child.Name ~= "Hive" and child.Name ~= "PlayerRef" then
+						destroyInst(child)
+					end
+				end
+			end
+		end
+		local decorations = workspace:FindFirstChild("Decorations")
+		if decorations then
+			local misc = decorations:FindFirstChild("Misc")
+			if misc then
+				for _, child in ipairs(misc:GetChildren()) do
+					local n = child.Name
+					if string.find(n, "Blue Flower") or n == "Bamboo" or n == "Bush" or n == "Mushroom" then
+						destroyInst(child)
+					end
+				end
+			end
+			for _, name in ipairs({
+				"35ZoneCave", "BubbleWandChimney", "TreatBooth", "Coconut Field",
+				"Pepper Patch", "Pine Tree", "SpiderCave", "Petal Shop", "JumpGames", "PEggMaze",
+			}) do
+				destroyInst(decorations:FindFirstChild(name))
+			end
+			for _, child in ipairs(decorations:GetChildren()) do
+				local n = child.Name
+				if string.find(n, "Dandelion") or string.find(n, "Clover") or string.find(n, "Rose")
+					or string.find(n, "Sign") or string.find(n, "Glider") or n == "ShopWord" then
+					destroyInst(child)
+				end
+			end
+		end
+		for _, child in ipairs(workspace:GetChildren()) do
+			local okCg, cg = pcall(readProp, child, "CollisionGroup")
+			if okCg and cg == "BoostBallBarrier" and child:IsA("BasePart") then
+				destroyInst(child)
+			end
+		end
+
+		if not cfg.autofarm.farmballoons and not cfg.autofarm.farmballoons2 and not cfg.face.balloons and not cfg.face.gballoons then
+			local balloons = workspace:FindFirstChild("Balloons")
+			if balloons then
+				destroyInst(balloons:FindFirstChild("FieldBalloons"))
+				if t then t.balloons = {} end
+			end
+		end
+
+		local function bindAltParticles(folder)
+			if not folder or connections:Get("maxAltParticles") then return end
+			for _, desc in ipairs(folder:GetDescendants()) do disableFXFast(desc) end
+			if folder.DescendantAdded then
+				connections:Add("maxAltParticles", folder.DescendantAdded:Connect(function(desc)
+					if self.maxAlt then disableFXFast(desc) end
+				end))
+			end
+		end
+		bindAltParticles(workspace:FindFirstChild("Particles"))
+
+		local function bindAltFlames(folder)
+			if not folder or connections:Get("maxAltFlames") then return end
+			for _, desc in ipairs(folder:GetDescendants()) do disableFXFast(desc) end
+			if folder.DescendantAdded then
+				connections:Add("maxAltFlames", folder.DescendantAdded:Connect(function(desc)
+					if self.maxAlt then disableFXFast(desc) end
+				end))
+			end
+		end
+		bindAltFlames(workspace:FindFirstChild("PlayerFlames"))
+
+		if workspace.ChildAdded then
+			connections:Add("maxAltWorkspaceChild", workspace.ChildAdded:Connect(function(child)
+				if not self.maxAlt then return end
+				local name = child.Name
+				if name == "Bees" then bindAltBees(child)
+				elseif name == "Particles" then bindAltParticles(child)
+				elseif name == "PlayerFlames" then bindAltFlames(child)
+				elseif MAX_ALT_DESTROY_TOP_SET[name] then task.defer(destroyInst, child) end
+			end))
+		end
+
+		-- Hide remote characters (zero restore tables, keeping HRPs & BillboardGuis for combo & Safeshower).
+		local playersService = getService("Players")
+		if playersService then
+			local function watchAltPlayer(p)
+				if not p or self.maxAltPlayerConns[p] then return end
+				local isLocal = (p == localPlayer)
+				self.maxAltPlayerConns[p] = true
+				if p.Character then
+					self.maxAltPlayerChars[p] = p.Character
+					hideCharFast(p.Character, isLocal)
+				end
+				if p.CharacterAdded then
+					connections:Add("maxAltCharAdded:" .. tostring(p), p.CharacterAdded:Connect(function(char)
+						local prevChar = self.maxAltPlayerChars[p]
+						if prevChar and prevChar ~= char then
+							connections:Cancel("maxAltCharDesc:" .. tostring(prevChar))
+						end
+						self.maxAltPlayerChars[p] = char
+						if self.maxAlt then hideCharFast(char, isLocal) end
+					end))
+				end
+				if p.CharacterRemoving then
+					connections:Add("maxAltCharRem:" .. tostring(p), p.CharacterRemoving:Connect(function(char)
+						if self.maxAltPlayerChars[p] == char then self.maxAltPlayerChars[p] = nil end
+						connections:Cancel("maxAltCharDesc:" .. tostring(char))
+					end))
+				end
+			end
+			for _, p in ipairs(playersService:GetPlayers()) do watchAltPlayer(p) end
+			if playersService.PlayerAdded then
+				connections:Add("maxAltPlayerAdded", playersService.PlayerAdded:Connect(function(p)
+					if self.maxAlt then watchAltPlayer(p) end
+				end))
+			end
+			if playersService.PlayerRemoving then
+				connections:Add("maxAltPlayerRemoving", playersService.PlayerRemoving:Connect(function(p)
+					connections:Cancel("maxAltCharAdded:" .. tostring(p))
+					connections:Cancel("maxAltCharRem:" .. tostring(p))
+					self.maxAltPlayerConns[p] = nil
+					local cachedChar = self.maxAltPlayerChars[p]
+					self.maxAltPlayerChars[p] = nil
+					if cachedChar then connections:Cancel("maxAltCharDesc:" .. tostring(cachedChar)) end
+					if p.Character and p.Character ~= cachedChar then
+						connections:Cancel("maxAltCharDesc:" .. tostring(p.Character))
+					end
+				end))
+			end
+		end
+	end
+
+	function ultraAntiLag:SetNoRenderChat(hidden)
+		if not StarterGui then return end
+		local coreType = Enum.CoreGuiType.Chat
+		if hidden then
+			if self.savedChatCoreGui == nil then
+				local okGet, wasOn = pcall(function() return StarterGui:GetCoreGuiEnabled(coreType) end)
+				self.savedChatCoreGui = (okGet and wasOn == true) and true or false
+			end
+			if self.savedChatCoreGui then
+				pcall(function() StarterGui:SetCoreGuiEnabled(coreType, false) end)
+			end
+		else
+			if self.savedChatCoreGui then
+				pcall(function() StarterGui:SetCoreGuiEnabled(coreType, true) end)
+			end
+			self.savedChatCoreGui = nil
+		end
+	end
+
+	function ultraAntiLag:Shutdown()
+		self:SetNoRenderChat(false)
+		self:SetMaxAlt(false)
+		self:Set(false)
+	end
 end
 
 local crabPlatformSupport = {saved={}}
@@ -1709,6 +2921,10 @@ local ui = {}
 do
 local ui=ui -- Keep pending UI callbacks safe if the upstream shutdown clears its ui variable.
 ui.viDictionary = {
+ ["Max Alt Anti-Lag (Virtual Tokens & FX)"]="Max Alt Anti-Lag (token và hiệu ứng ảo)",
+ ["Old Atlas+ max CPU/RAM mode for alts: virtualizes tokens, particles, duped tokens & marks (stops CollectiblesAnimator.Update & LocalFX spam) and destroys bees/flowers/decorations while keeping combos, precision, duped smileys, flames, and player positions working."]="Chế độ giảm tải CPU/RAM cho acc phụ. Xử lý token, hiệu ứng, token duped và mark theo dạng ảo, đồng thời gỡ ong, hoa và đồ trang trí phía client. Combo, Precision, Smiley duped, Flame và vị trí người chơi vẫn hoạt động.",
+ ["Optimal Flame Refreshing"]="Làm mới Flame tối ưu",
+ ["Faces and refreshes expiring flames at optimal age (3.5s normal / 5.4s with Flame Fuel, or <=1.5s remaining) using high-torque BodyGyro without stalling Auto-Dig."]="Quay về phía Flame sắp hết và làm mới ở mốc 3,5 giây, 5,4 giây khi có Flame Fuel, hoặc khi còn tối đa 1,5 giây. Dùng BodyGyro để Auto Dig tiếp tục chạy.",
  ["Lower number = picked first. Equal numbers use existing tie-breaks."]="Số càng nhỏ càng được chọn trước. Nếu bằng điểm, script dùng cách ưu tiên sẵn có.",
  ["Edits affect the chosen preset only. 51 is the original unranked fallback."]="Chỉ sửa preset đang chọn. Mức 51 là ưu tiên mặc định cho bee chưa được xếp hạng.",
  ["Mobile team follows the main field; turn follow off to use the fixed Team Field."]="Acc phụ đi theo bãi main đang farm. Tắt Follow nếu muốn team ở cố định tại Team Field.",
@@ -2251,8 +3467,8 @@ end
 
 local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
-local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
-local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
+local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchPreciseFX, watchAlerts, watchFlames, watchFlowers
+local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, flameController
 
 -- RBC runtime: bounded hazard snapshots, with live-model fallback when internals change.
 local rbcSafety={}
@@ -2623,10 +3839,12 @@ end
 function fieldPositionPolicy:DriveIdle()
 	local drive=self.idleDrive
 	if not drive or state.stop or not cfg.autofarm.enabled or not cfg.autofarm.idlefieldloop or state.activityStatus~=1 then return end
+	local char=localPlayer and localPlayer.Character
+	local h=char and char:FindFirstChildOfClass("Humanoid")
+	local root=char and char:FindFirstChild("HumanoidRootPart")
+	if not h or not root or h.Health<=0 then return end
 	local goal=drive.makeGoal()
-	local h=getHumanoid()
-	if not goal or not drive.allowed(goal) then h:Move(Vector3.zero,false);return end
-	local root=getRootPart()
+	if not goal or not drive.allowed(goal) or (self.comboController and self.comboController:BlocksMove(goal)) then h:Move(Vector3.zero,false);return end
 	self:ApplyIdlePhysics(drive,h,root)
 	local delta=goal-root.Position
 	local direction=Vector3.new(delta.X,0,delta.Z)
@@ -2839,8 +4057,7 @@ end
 function fieldPositionPolicy:StrictArea()
 	if not cfg.autofarm.enabled or not cfg.autofarm.strictquadrant or not cfg.autofarm.farmposenabled or not self:IsQuadrant(cfg.autofarm.farmposition) then return end
 	local zones=workspace:FindFirstChild("FlowerZones")
-	local team=smoothMovement.comboController
-	local name=cfg.rbc.enabled and rbcSafety.roundActive and currentField and currentField.Name or team and team:FollowingMain() and team:TeamField() or cfg.autofarm.field1
+	local name=cfg.rbc.enabled and rbcSafety.roundActive and currentField and currentField.Name or cfg.autofarm.field1
 	local field=zones and zones:FindFirstChild(name)
 	if not field then return end
 	local _,area=self:Region(cfg.autofarm.farmposition,field.Position,self:QuadrantSize(field),field.Position.Y)
@@ -3195,6 +4412,7 @@ function showerController:PauseOthers()
 		if child:IsA("AlignPosition") or child:IsA("AlignOrientation") then child:Destroy() end
 	end
 	if state.tweennoclip then state.tweennoclip:Disconnect(); state.tweennoclip=nil end
+	if state.tweenPartsAdded then state.tweenPartsAdded:Disconnect(); state.tweenPartsAdded=nil end
 	state.fasttween = nil
 	self.previousStopface = state.stopface
 	state.stopface = true
@@ -3244,9 +4462,10 @@ end
 
 smoothMovement.showerController = showerController
 
--- Atlas+ combo movement and team client. One bounded observation set and one HTTP worker.
-local comboController = {records={}, byKey={}, jobs={}, chains={}, chainCount=0, serial=0, seq=0, generation=0, active=false, status="Disabled"}
+-- Atlas+ Coconut Combo controller: catches own combo from drop 1 (0x) onward and auto-exits when Main enters any combo.
+local comboController = {records={}, byKey={}, chains={}, chainCount=0, disks={}, mainZones={}, skipZones={}, serial=0, active=false, comboPriority=false, ownPriority=false, privatePriority=false, status="Disabled", mainDebug="Main: Disabled"}
 smoothMovement.comboController = comboController
+fieldPositionPolicy.comboController = comboController
 
 function comboController:FieldAt(position)
 	local field=getFieldAt(position)
@@ -3254,17 +4473,18 @@ function comboController:FieldAt(position)
 	if self.fieldFallback then return self.fieldFallback(position) end
 end
 
-function comboController:Managed()
-	return cfg.coconutteam.enabled or cfg.coconutteam.fast
+function comboController:IsCatchAll()
+	return cfg.coconutcombo and cfg.coconutcombo.catchall==true
 end
 
-function comboController:Role()
-	local c, name = cfg.coconutteam, string.lower(localPlayer.Name)
-	if name == string.lower(c.main) then return "main" end
-	if name == string.lower(c.alt1) or name == string.lower(c.alt2) then return "alt" end
-	for _, key in ipairs({"catcher1","catcher2","catcher3"}) do
-		if name == string.lower(c[key]) then return "catcher" end
-	end
+function comboController:Managed()
+	return cfg.coconutcombo and (cfg.coconutcombo.enabled==true or cfg.coconutcombo.catchall==true)
+end
+
+function comboController:MainChimeInterval()
+	local n=tonumber(cfg.coconutcombo and cfg.coconutcombo.mainevery)
+	if n==nil or n~=n then return 3 end
+	return math.clamp(math.floor(n),0,10)
 end
 
 function comboController:Owner(value)
@@ -3278,53 +4498,81 @@ function comboController:Owner(value)
 	end
 end
 
--- Bounded scalar-only trace for verifying the live FX schema and turn decisions.
-function comboController:Trace(kind,fields)
-	self.trace=self.trace or {}
-	if #self.trace>=40 then table.remove(self.trace,1) end
-	local entry={time=math.floor(os.clock()*1000)/1000,kind=kind,fields=fields}
-	self.trace[#self.trace+1]=entry
+function comboController:IsMainAccount()
+	local main=cfg.coconutcombo and cfg.coconutcombo.main
+	return type(main)=="string" and main~="" and main~="None" and string.lower(localPlayer.Name)==string.lower(main)
 end
 
-function comboController:TraceFX(name,data)
-	local fields={effect=name}
-	local count=0
-	for key,value in pairs(data)do
-		if type(key)=="string" and count<40 then
-			local kind=typeof(value)
-			if kind=="Instance" then fields[key]="Instance:"..value.ClassName..":"..value.Name
-			elseif kind=="Vector3" then fields[key]=string.format("%.1f,%.1f,%.1f",value.X,value.Y,value.Z)
-			elseif type(value)=="string" then fields[key]=string.sub(value,1,160)
-			elseif type(value)=="number" then fields[key]=value==value and math.abs(value)<1e100 and value or "non-finite"
-			elseif type(value)=="boolean" then fields[key]=value
-			else fields[key]=kind end
-			count+=1
+function comboController:MainOwned(owner)
+	local main=cfg.coconutcombo and cfg.coconutcombo.main
+	return type(owner)=="string" and type(main)=="string" and main~="" and main~="None"
+		and string.lower(owner)==string.lower(main)
+end
+
+function comboController:IsMainInField(r, myField)
+	local main=cfg.coconutcombo and cfg.coconutcombo.main
+	if type(main)~="string" or main=="" or main=="None" then return false end
+	local playersService=getService("Players")
+	if not playersService then return false end
+	local mainLower=string.lower(main)
+	local matched
+	for _,p in ipairs(playersService:GetPlayers()) do
+		if p and type(p.Name)=="string" and string.lower(p.Name)==mainLower then matched=p;break end
+	end
+	if not matched then
+		for _,p in ipairs(playersService:GetPlayers()) do
+			if p and type(p.DisplayName)=="string" and string.lower(p.DisplayName)==mainLower then matched=p;break end
 		end
 	end
-	self:Trace("fx",fields)
-end
-
-function comboController:Diagnostics()
-	local c=cfg.coconutteam
-	return {version="combo-trace-v2",account=localPlayer.Name,role=self:Role() or "unassigned",status=self.status,
-		tracking=self.effectStatus,enabled=c.enabled,fast=c.fast,main=c.main,alt1=c.alt1,alt2=c.alt2,
-		catcher1=c.catcher1,catcher2=c.catcher2,catcher3=c.catcher3,teamField=self:TeamField(),outsideField=c.outsidefield,
-		mainHelp=c.mainassist or 3,events=self.trace or {}}
+	if not matched or matched==localPlayer then return false end
+	local char=matched.Character
+	local mainRoot=char and char:FindFirstChild("HumanoidRootPart")
+	local h=char and char:FindFirstChildOfClass("Humanoid")
+	if not mainRoot or not h or h.Health<=0 then return false end
+	local rField=type(r.field)=="string" and r.field or ""
+	if rField~="" then
+		local mf=self:FieldAt(mainRoot.Position)
+		return mf~=nil and mf.Name==rField
+	end
+	if myField then
+		local mf=self:FieldAt(mainRoot.Position)
+		return mf~=nil and mf.Name==myField.Name
+	end
+	if math.abs(mainRoot.Position.Y-r.position.Y)<=14 then
+		local dx,dz=mainRoot.Position.X-r.position.X,mainRoot.Position.Z-r.position.Z
+		return dx*dx+dz*dz<=150*150
+	end
+	return false
 end
 
 function comboController:Observe(effectName, data)
-	local kicked=effectName=="KickedComboCoconut"
-	if not self:Managed() or (effectName~="FallingCoconut" and not kicked) then return end
-	if type(data)~="table" then return end
-	if kicked or data.Combo then self:TraceFX(effectName,data) end
+	if not self:Managed() or type(data)~="table" then return end
+	local kicked=(effectName=="KickedComboCoconut")
+	if effectName~="FallingCoconut" and not kicked then return end
+	local now=os.clock()
+	local kickedSource, kickedDist = nil, 8
+	if kicked and typeof(data.Pos1)=="Vector3" then
+		for _,r in ipairs(self.records) do
+			local d=(r.position-data.Pos1).Magnitude
+			if d<kickedDist and r.owner then kickedSource,kickedDist=r,d end
+			if now-r.seen>0.05 and d<6 then r.deadline=math.min(r.deadline,now-0.26) end
+		end
+		for _,entry in pairs(self.disks or {}) do
+			if entry.fallback then
+				local d=(entry.fallback.position-data.Pos1).Magnitude
+				if d<kickedDist and entry.fallback.owner then kickedSource,kickedDist=entry.fallback,d end
+				if now-entry.fallback.seen>0.05 and d<6 then entry.fallback.deadline=math.min(entry.fallback.deadline,now-0.26) end
+			end
+		end
+	end
 	if (not kicked and not data.Combo) or data.Friendly==false then return end
 	local goal=kicked and (data.GoalPos or data.EndPos or data.Pos2 or data.Pos) or data.Pos
 	local dur=tonumber(data.FallDuration or data.Dur or data.Duration)
-	self.lastEffect=effectName
 	if typeof(goal)~="Vector3" or not dur or dur~=dur or dur<=0 or dur>12 then
-		self.effectStatus=kicked and "Kick notification; waiting for next landing FX" or "Landing FX missing position or duration";return
+		self.effectStatus=kicked and "Combo kicked" or "Landing FX missing position or duration"
+		return
 	end
-	local now=os.clock()
+	local radius=math.clamp(tonumber(data.Radius or data.Rad) or 13,8,25)
 	local id=data.ComboID or data.ChainID or data.FEID or data.ID
 	local chainKey=(type(id)=="number" or type(id)=="string") and tostring(id) or nil
 	local chain=chainKey and self.chains[chainKey]
@@ -3332,27 +4580,35 @@ function comboController:Observe(effectName, data)
 	local stack=type(data.Combo)=="number" and data.Combo or nil
 	if stack and (stack~=stack or stack<0 or stack==math.huge) then stack=nil end
 	local explicit=self:Owner(data.ComboOwner) or self:Owner(data.Owner)
-	local private=not kicked and stack==0
-	local owner=explicit or (not private and chain and chain.owner) or self:Owner(data.Player) or self:Owner(data.PID) or self:Owner(data.Target)
+	local private=(not kicked) and (stack==0)
+	local owner=explicit or (not private and chain and chain.owner) or (not private and kickedSource and kickedSource.owner) or self:Owner(data.Player) or self:Owner(data.PID) or self:Owner(data.Target)
 	if private and not owner then owner=localPlayer.Name end
-	-- Deduplicate only the same immediate FX delivery, not every drop reusing a chain ID.
 	local runKey=owner and ("owner:"..string.lower(owner))
 	local run=runKey and self.chains[runKey]
 	local previous=(chain and chain.record) or (run and run.expires>now and run.record)
 	if previous and previous.stack==stack and now-previous.seen<0.075 and (previous.position-goal).Magnitude<0.1 then return end
 	if #self.records>=32 then return end
-	local field=self:FieldAt(goal)
-	self.serial+=1
-	local key=string.format("%s:%.1f:%.1f:%.1f:%s:%d",string.lower(owner or "unknown"),goal.X,goal.Y,goal.Z,tostring(id or data.Points or 0),self.serial)
-	local fieldName=field and field.Name or ""
-	local fieldDrops=run and run.expires>now and run.record.field==fieldName and (run.record.fieldDrops or 1)+1 or 1
-	local sharedDrops=private and 0 or (run and run.expires>now and run.record.field==fieldName and (run.record.sharedDrops or 0)+1 or 1)
-	local record={key=key,owner=owner,position=goal,deadline=now+dur,fieldDrops=fieldDrops,sharedDrops=sharedDrops,private=private,stack=stack,stackKnown=stack~=nil,points=tonumber(data.Points) or 0,
-		field=field and field.Name or "",seen=now,chain=chainKey,effect=effectName}
 	if previous then
-		-- The bounce is a new destination; do not continue holding the previous drop.
 		previous.deadline=math.min(previous.deadline,now-0.26)
 	end
+	local field=self:FieldAt(goal)
+	self.serial+=1
+	local fieldName=field and field.Name or ""
+	local key=string.format("%s:%.1f:%.1f:%.1f:%s:%d",string.lower(owner or "unknown"),goal.X,goal.Y,goal.Z,tostring(id or data.Points or 0),self.serial)
+	local record={
+		key=key,
+		owner=owner,
+		ownerLower=owner and string.lower(owner) or nil,
+		position=goal,
+		radius=radius,
+		deadline=now+dur,
+		private=private,
+		stack=stack,
+		field=fieldName,
+		seen=now,
+		chain=chainKey,
+		mainInside=false,
+	}
 	if chainKey and owner then
 		if self.chains[chainKey] or self.chainCount<64 then
 			if not self.chains[chainKey] then self.chainCount+=1 end
@@ -3365,259 +4621,230 @@ function comboController:Observe(effectName, data)
 	end
 	self.byKey[key]=record
 	self.records[#self.records+1]=record
-	self:Trace("parsed",{key=key,owner=owner or "unknown",private=private,stack=stack,points=record.points,stackKnown=record.stackKnown,sharedDrops=sharedDrops,field=record.field,help=self:MainHelp(record)})
 	self.lastOwner=owner or "Unknown"
-	self.effectStatus=string.format("%s: %s | stack %s | field %s",effectName,owner or "unknown",stack~=nil and tostring(stack) or "unknown",record.field)
+	self.effectStatus=string.format("%s: %s | %s | %s",effectName,owner or "unknown",stack~=nil and (tostring(stack).."x") or "?x",fieldName)
 end
 
--- Use the original Atlas WarningDisk/GuiAttach detector as the landing source.
 function comboController:TrackDisk(disk)
 	if not self:Managed() then return end
 	self.disks=self.disks or {}
 	if not self.disks[disk] then self.disks[disk]={seen=os.clock()} end
 end
 
-function comboController:DiskLanding()
-	local now,best=os.clock(),nil
-	local role=self:Role()
+function comboController:ReadDiskStack(disk)
+	if disk.Name==true then
+		return type(disk.Combo)=="number" and disk.Combo or nil
+	end
+	local ok,text=pcall(function()
+		local attach=disk:FindFirstChild("GuiAttach")
+		local gui=attach and attach:FindFirstChild("Gui")
+		local label=gui and gui:FindFirstChild("TextLabel")
+		return label and label.Text
+	end)
+	if ok and type(text)=="string" then
+		return tonumber(string.match(text,"%d+"))
+	end
+end
+
+function comboController:SyncDisks(now)
 	for target in pairs(self.atlasTargets and self:atlasTargets() or {}) do self:TrackDisk(target) end
 	for disk,entry in pairs(self.disks or {}) do
-		local virtual=disk.Name==true
+		local virtual=(disk.Name==true)
 		if (virtual and now>=(disk.ExpiresAt or entry.seen+12)) or (not virtual and not disk.Parent) or now-entry.seen>12 then
 			if entry.record and not virtual then entry.record.deadline=math.min(entry.record.deadline,now-0.26) end
+			if entry.fallback then entry.fallback.deadline=math.min(entry.fallback.deadline,now-0.26) end
 			self.disks[disk]=nil
 		elseif virtual or disk:FindFirstChild("GuiAttach") then
 			local position=disk.Position
+			local diskRadius=(not virtual and typeof(disk.Size)=="Vector3" and disk.Size.X>20) and math.clamp(disk.Size.X/2,13,20) or 13
 			local match
 			for _,r in ipairs(self.records) do
 				if r.deadline+0.12>now and math.abs(r.seen-entry.seen)<2
 					and (r.position-position).Magnitude<14
 					and (not match or (r.position-position).Magnitude<(match.position-position).Magnitude) then match=r end
 			end
-			if match then match.position=position end
-			if match and match.owner then
-				entry.record=match
+			if match then
 				match.position=position
+				match.radius=diskRadius
+				entry.record=match
+				entry.fallback=nil
 			elseif not entry.record then
-				local field=self:FieldAt(position)
-				local fieldName=field and field.Name or ""
-				-- An unlabelled first landing is caught locally; never invent its owner
-				-- or submit it to the coordinator as another account's combo.
-				local eligible=cfg.coconutteam.enabled and ((role=="main" or role=="alt") and fieldName==self:TeamField()
-					or role=="catcher" and cfg.coconutteam.fast and fieldName==cfg.coconutteam.outsidefield)
-				if not cfg.coconutteam.enabled and cfg.coconutteam.fast then
-					eligible=fieldName~=self:TeamField()
-				end
-				if eligible then
-					entry.fallback=entry.fallback or {key="disk:"..tostring(disk),deadline=entry.seen+12,field=fieldName,seen=entry.seen}
+				if not entry.fallback then
+					local labelStack=self:ReadDiskStack(disk)
+					local isPrivateZero=(labelStack==0)
+					local field=self:FieldAt(position)
+					local fieldName=field and field.Name or ""
+					entry.fallback={
+						key="disk:"..tostring(disk),
+						owner=isPrivateZero and localPlayer.Name or nil,
+						ownerLower=isPrivateZero and string.lower(localPlayer.Name) or nil,
+						private=isPrivateZero,
+						stack=labelStack,
+						position=position,
+						radius=diskRadius,
+						field=fieldName,
+						deadline=virtual and (disk.ExpiresAt or entry.seen+4) or (entry.seen+4),
+						seen=entry.seen,
+						mainInside=false,
+					}
+					self.effectStatus=isPrivateZero and ("Combo disk (0x) | "..fieldName) or ("Combo disk ("..tostring(labelStack or "?").."x) | "..fieldName)
+				else
 					entry.fallback.position=position
-					if not best or entry.seen<best.seen then best=entry.fallback end
-					self.effectStatus="Atlas landing disk (owner pending)"
+					entry.fallback.radius=diskRadius
+					if entry.fallback.stack==nil then
+						local labelStack=self:ReadDiskStack(disk)
+						if labelStack~=nil then
+							entry.fallback.stack=labelStack
+							if labelStack==0 then
+								entry.fallback.private=true
+								entry.fallback.owner=localPlayer.Name
+								entry.fallback.ownerLower=string.lower(localPlayer.Name)
+								self.effectStatus="Combo disk (0x) | "..(entry.fallback.field or "")
+							end
+						end
+					end
 				end
 			end
 		end
 	end
-	return best
 end
 
-function comboController:MainOwned(owner)
-	return type(owner)=="string" and cfg.coconutteam.main~="None" and cfg.coconutteam.main~=""
-		and string.lower(owner)==string.lower(cfg.coconutteam.main)
+function comboController:ActiveCombos(now)
+	local list={}
+	for _,r in ipairs(self.records) do
+		if r.deadline+0.12>now then list[#list+1]=r end
+	end
+	for _,entry in pairs(self.disks or {}) do
+		if not entry.record and entry.fallback and entry.fallback.deadline+0.12>now then
+			list[#list+1]=entry.fallback
+		end
+	end
+	return list
 end
 
-function comboController:PrivateLanding()
-	if not cfg.coconutteam.enabled then return end
-	local best,now=nil,os.clock()
-	for _,r in ipairs(self.records)do
-		if r.private and r.owner and string.lower(r.owner)==string.lower(localPlayer.Name)
-			and r.deadline+0.12>now and (not best or r.deadline<best.deadline) then best=r end
-	end
-	return best
-end
-
-function comboController:MainReady(record)
-	local main
-	for _,candidate in ipairs(getService("Players"):GetPlayers())do
-		if string.lower(candidate.Name)==string.lower(cfg.coconutteam.main) then main=candidate;break end
-	end
-	local character=main and main.Character
-	local root=character and character:FindFirstChild("HumanoidRootPart")
-	local humanoid=character and character:FindFirstChildOfClass("Humanoid")
-	local field=root and self:FieldAt(root.Position)
-	if not root or not humanoid or humanoid.Health<=0 or not field or field.Name~=record.field
-		or math.abs(root.Position.Y-record.position.Y)>12 then record.mainReserved=nil;return false end
-	if main==localPlayer and self:TravelBlocked() then record.mainReserved=nil;return false end
-	local delta=Vector3.new(root.Position.X-record.position.X,0,root.Position.Z-record.position.Z)
-	local cap=math.max(180,cfg.coconutteam.maxspeed)
-	local remaining=record.deadline-os.clock()
-	if record.mainReserved then
-		if delta.Magnitude<=9 or math.max(0,delta.Magnitude-9)/cap<remaining+0.05 then return true end
-		record.mainReserved=nil
-	end
-	local ready=delta.Magnitude<=9 or math.max(0,delta.Magnitude-5)/cap+0.2<remaining
-	if ready then record.mainReserved=true end
-	return ready
-end
-
-function comboController:MainHelp(record)
-	local interval=math.floor(math.clamp(tonumber(cfg.coconutteam.mainassist) or 3,2,10))
-	return record.private or ((record.sharedDrops or 0)>0 and record.sharedDrops%interval==0 and self:MainReady(record))
-end
-
-function comboController:OwnLanding()
-	if not cfg.coconutteam.enabled or self:Role()~="main" then return end
-	local now, best=os.clock(),nil
-	for _,r in ipairs(self.records)do
-		if self:MainOwned(r.owner) and self:MainHelp(r)
-			and r.deadline+0.12>now and (not best or r.deadline<best.deadline) then best=r end
-	end
-	return best
-end
-
-function comboController:MobileTeam()
-	local role=self:Role()
-	return cfg.coconutteam.enabled and cfg.coconutteam.followmain==true and (role=="main" or role=="alt")
-end
-function comboController:FollowingMain()
-	return self:MobileTeam() and self:Role()=="alt"
-end
-function comboController:MainField()
-	local now=os.clock()
-	if self.mainFieldSample and now-self.mainFieldSample<.25 then return self.mainField end
-	self.mainFieldSample=now
-	local main
-	for _,p in ipairs(getService("Players"):GetPlayers()) do
-		if string.lower(p.Name)==string.lower(cfg.coconutteam.main) then main=p;break end
-	end
-	local char=main and main.Character
-	local root=char and char:FindFirstChild("HumanoidRootPart")
-	local h=char and char:FindFirstChildOfClass("Humanoid")
-	if not root or not h or h.Health<=0 then
-		self.mainField,self.mainFieldCandidate=nil,nil
-		return
-	end
-	local field=self:FieldAt(root.Position)
-	if field and field.Position and field.Size and math.abs(root.Position.Y-(field.Position.Y+field.Size.Y/2))<=12 then
-		self.mainFieldSeen=now
-		if self.mainFieldCandidate~=field then
-			self.mainFieldCandidate,self.mainFieldSince=field,now
-		elseif now-self.mainFieldSince>=.75 then self.mainField=field end
-	else
-		self.mainFieldCandidate=nil
-		-- Brief hub visits do not send the followers back to their old farm field.
-		if now-(self.mainFieldSeen or 0)>4 then self.mainField=nil end
-	end
-	return self.mainField
-end
-function comboController:TeamField()
-	if cfg.coconutteam.enabled and cfg.coconutteam.followmain==true then
-		local field=self:MainField()
-		if field then return field.Name end
-	end
-	return cfg.coconutteam.field~="" and cfg.coconutteam.field or cfg.autofarm.field1
-end
-
-function comboController:OutsideMainLanding()
-	if not cfg.coconutteam.enabled then return end
-	local role=self:Role()
-	if role~="alt" and role~="catcher" then return end
-	if role=="catcher" and not cfg.coconutteam.fast then return end
-	local field=role=="alt" and self:TeamField() or cfg.coconutteam.outsidefield
-	local now,best=os.clock(),nil
-	for _,r in ipairs(self.records)do
-		if not r.private and self:MainOwned(r.owner) and not self:MainHelp(r) and r.field==field and r.deadline+0.12>now
-			and (not best or r.deadline<best.deadline) then best=r end
-	end
-	return best
-end
-
--- Reserve odd alt-combo drops only when the main can reach this field in time.
-function comboController:IsAltOwner(owner)
-	return type(owner)=="string" and (string.lower(owner)==string.lower(cfg.coconutteam.alt1)
-		or string.lower(owner)==string.lower(cfg.coconutteam.alt2))
-end
-
-function comboController:AltDropAllowed(record)
-	if not self:IsAltOwner(record.owner) or not record.stackKnown then return true end
-	if record.private or record.stack%2==0 or not self:MainReady(record) then
-		return string.lower(record.owner)==string.lower(localPlayer.Name)
-			or (not record.private and self:Role()=="catcher" and cfg.coconutteam.fast and record.field==cfg.coconutteam.outsidefield)
-	end
-	return self:Role()=="main"
-end
-
-function comboController:LocalAltTurn()
-	if not cfg.coconutteam.enabled or (self:Role()~="main" and self:Role()~="alt") then return end
-	local best,now=nil,os.clock()
-	for _,r in ipairs(self.records)do
-		if self:IsAltOwner(r.owner) and r.stackKnown and r.deadline+0.12>now and self:AltDropAllowed(r)
-			and self:Role()~="catcher" and (not best or r.deadline<best.deadline) then best=r end
-	end
-	return best
-end
-
-function comboController:YieldLanding(root)
-	if not cfg.coconutteam.enabled or not self:Role() or self:Role()=="main" then return end
-	local best,now=nil,os.clock()
-	local held=self.session and self.session.yieldJob
-	if held and held.source.deadline>now and self:MainReady(held.source) then return held end
-	for _,r in ipairs(self.records)do
-		if not r.private and r.deadline>now and ((self:IsAltOwner(r.owner) and r.stackKnown and r.stack%2==1 and self:MainReady(r))
-			or (self:MainOwned(r.owner) and self:MainHelp(r))) then
-			local delta=Vector3.new(root.Position.X-r.position.X,0,root.Position.Z-r.position.Z)
-			if delta.Magnitude<14 and math.abs(root.Position.Y-r.position.Y)<12 and (not best or r.deadline<best.deadline) then
-				local direction=delta.Magnitude>.1 and delta.Unit or Vector3.new(1,0,0)
-				best={key="yield:"..r.key,owner=r.owner,position=Vector3.new(r.position.X,root.Position.Y,r.position.Z)+direction*18,
-					deadline=r.deadline,field="",yielding=true,source=r}
+function comboController:HelperNear(r)
+	local playersService=getService("Players")
+	if not playersService then return false end
+	local rField=type(r.field)=="string" and r.field or ""
+	for _,p in ipairs(playersService:GetPlayers()) do
+		if p~=localPlayer then
+			local char=p.Character
+			local pRoot=char and char:FindFirstChild("HumanoidRootPart")
+			local h=char and char:FindFirstChildOfClass("Humanoid")
+			if pRoot and h and h.Health>0 then
+				if rField~="" then
+					local pf=self:FieldAt(pRoot.Position)
+					if pf and pf.Name==rField then return true end
+				elseif math.abs(pRoot.Position.Y-r.position.Y)<=25 then
+					local dx,dz=pRoot.Position.X-r.position.X,pRoot.Position.Z-r.position.Z
+					if dx*dx+dz*dz<=120*120 then return true end
+				end
 			end
-		end
-	end
-	return best
-end
-
-function comboController:OutsideAltLanding()
-	if not cfg.coconutteam.enabled then return end
-	local role,now,best=self:Role(),os.clock(),nil
-	for _,r in ipairs(self.records)do
-		local owner=type(r.owner)=="string" and string.lower(r.owner)
-		local alt=owner and (owner==string.lower(cfg.coconutteam.alt1) or owner==string.lower(cfg.coconutteam.alt2))
-		if alt and not r.private and self:AltDropAllowed(r) and r.deadline+0.12>now then
-			local catch=role=="catcher" and cfg.coconutteam.fast and r.field==cfg.coconutteam.outsidefield
-			if catch and (not best or r.deadline<best.deadline) then best=r end
-		end
-	end
-	return best
-end
-
-function comboController:WantsTeamCombo()
-	if not cfg.coconutteam.enabled then return false end
-	local role=self:Role()
-	if not role or (role=="catcher" and not cfg.coconutteam.fast) then return false end
-	local now=os.clock()
-	for _,r in ipairs(self.records)do
-		if not self:MainOwned(r.owner) and r.owner and r.deadline+0.12>now then
-			local owner=string.lower(r.owner)
-			if (owner==string.lower(cfg.coconutteam.alt1) or owner==string.lower(cfg.coconutteam.alt2))
-				and (role~="alt" or owner==string.lower(localPlayer.Name)) then return true end
 		end
 	end
 	return false
 end
 
-function comboController:AcceptTeamJob(job)
-	if self:MainOwned(job.owner) then return false end -- handled locally by main/outside catchers
-	for _,r in ipairs(self.records)do
-		if r.owner and type(job.owner)=="string" and string.lower(r.owner)==string.lower(job.owner)
-			and r.deadline+0.12>os.clock() and (r.position-job.position).Magnitude<2
-			and not self:AltDropAllowed(r) then return false end
+function comboController:MainShouldCatch(r)
+	local every=self:MainChimeInterval()
+	if every<=0 or r.private or type(r.stack)~="number" or r.stack<=0 then return true end
+	if r.stack%every==0 then return true end
+	if not self:HelperNear(r) then return true end
+	return false
+end
+
+function comboController:MainShouldIntercept(r)
+	if not self:IsMainAccount() or self:IsCatchAll() then return false end
+	if r.private or type(r.stack)~="number" or r.stack<=0 then return false end
+	local every=self:MainChimeInterval()
+	if every<=0 then return false end
+	local localLower=string.lower(localPlayer.Name)
+	if r.ownerLower==localLower then return false end
+	return r.stack%every==0
+end
+
+function comboController:AltShouldYieldToMain(r, myField)
+	if self:IsMainAccount() or self:IsCatchAll() then return false end
+	if r.private or type(r.stack)~="number" or r.stack<=0 then return false end
+	local every=self:MainChimeInterval()
+	if every<=0 or r.stack%every~=0 then return false end
+	return self:IsMainInField(r, myField)
+end
+
+function comboController:IsRestrictedZone()
+	return false
+end
+
+function comboController:PathCrossesRestrictedZone()
+	return false
+end
+
+function comboController:BlocksMove()
+	return false
+end
+
+function comboController:MatchesField(r, root, myField, allowPrivate)
+	myField=myField or self:FieldAt(root.Position)
+	local myFieldName=myField and myField.Name or ""
+	local dx,dz=r.position.X-root.Position.X,r.position.Z-root.Position.Z
+	local dist=math.sqrt(dx*dx+dz*dz)
+	if myFieldName~="" and r.field==myFieldName then return true end
+	if allowPrivate and r.private and math.abs(r.position.Y-root.Position.Y)<=20 and dist<=160 then return true end
+	if (myFieldName=="" or r.field=="") and math.abs(r.position.Y-root.Position.Y)<=12 and dist<=150 then return true end
+	return false
+end
+
+function comboController:OwnComboLanding(root, combos, now, myField)
+	local localLower=string.lower(localPlayer.Name)
+	local isMain=self:IsMainAccount()
+	local best
+	for _,r in ipairs(combos) do
+		if r.ownerLower==localLower and r.deadline+0.12>now and self:MatchesField(r,root,myField,true) then
+			local allowed
+			if isMain then allowed=self:MainShouldCatch(r) else allowed=not self:AltShouldYieldToMain(r,myField) end
+			if allowed and (not best or r.deadline<best.deadline or (r.deadline==best.deadline and r.private and not best.private)) then
+				best=r
+			end
+		end
 	end
-	local role=self:Role()
-	if role=="alt" then return type(job.owner)=="string" and string.lower(job.owner)==string.lower(localPlayer.Name) end
-	if role=="catcher" then
-		local field=self:FieldAt(job.position)
-		return cfg.coconutteam.fast and (field and field.Name or "")==cfg.coconutteam.outsidefield
+	return best
+end
+
+function comboController:MainComboLanding(root, combos, now, myField)
+	if self:IsMainAccount() then return nil end
+	local best
+	for _,r in ipairs(combos) do
+		if not r.private and self:MainOwned(r.owner) and r.deadline+0.12>now and self:MatchesField(r,root,myField,false)
+			and not self:AltShouldYieldToMain(r,myField) then
+			if not best or r.deadline<best.deadline then best=r end
+		end
 	end
-	return role=="main"
+	return best
+end
+
+function comboController:MainInterceptComboLanding(root, combos, now, myField)
+	if not self:IsMainAccount() or self:IsCatchAll() then return nil end
+	local localLower=string.lower(localPlayer.Name)
+	local best
+	for _,r in ipairs(combos) do
+		if not r.private and r.ownerLower~=localLower and r.deadline+0.12>now
+			and self:MainShouldIntercept(r) and self:MatchesField(r,root,myField,false) then
+			if not best or r.deadline<best.deadline then best=r end
+		end
+	end
+	return best
+end
+
+function comboController:AnyFieldComboLanding(root, combos, now, myField)
+	local best
+	for _,r in ipairs(combos) do
+		if r.deadline+0.12>now and self:MatchesField(r,root,myField,true) then
+			if not best or r.deadline<best.deadline or (r.deadline==best.deadline and r.private and not best.private) then
+				best=r
+			end
+		end
+	end
+	return best
 end
 
 function comboController:TravelBlocked()
@@ -3643,27 +4870,22 @@ function comboController:WithTaskTravel(callback,...)
 	self:Finish("Task travel has movement priority")
 	local result=table.pack(pcall(callback,...))
 	if not result[1] then pcall(stopMovement) end
-	-- Keep the lock while the normal tween's final short fall settles.
 	if not state.stop and self.awaitLanding and localPlayer.Character==lock.character then pcall(self.awaitLanding) end
 	if self.taskTravel==lock then self.taskTravel=nil end
 	if not result[1] then error(result[2],0) end
 	return table.unpack(result,2,result.n)
 end
 
-function comboController:Available()
+function comboController:Available(bypassActivity)
 	if self:TravelBlocked() then return false end
-	local focused=self.comboPriority or self.ownPriority or self:WantsTeamCombo()
+	local bypass=(bypassActivity==true) or (self.session~=nil and (self.session.yieldJob~=nil or self.session.catchAll==true))
+	local focused=bypass or self.comboPriority or self.ownPriority
 	if self.closed or state.stop or (showerController.active and not focused) then return false end
 	local char = localPlayer.Character
 	local h = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not h or not root or h.Health <= 0 then return false end
-	if not focused and cfg.autofarm.enabled and (state.activityStatus ~= 1 or state.fasttween) then return false end
-	if cfg.coconutteam.enabled then
-		local role = self:Role()
-		if not role or (role == "catcher" and not cfg.coconutteam.fast) then return false end
-		if not focused and role ~= "catcher" and not cfg.autofarm.enabled then return false end
-	end
+	if not bypass and cfg.autofarm.enabled and (state.activityStatus ~= 1 or state.fasttween) then return false end
 	return true, h, root
 end
 
@@ -3689,9 +4911,7 @@ function comboController:Finish(reason)
 	local session = self.session
 	if not session then self.status=reason or "Waiting for combo";return end
 	self.session, self.active = nil, false
-	threads:Cancel("comboFieldTravel")
 	threads:Cancel("comboAtlasCatch")
-	if session.travelling then pcall(stopMovement) end
 	if session.densityChanged then
 		pcall(function()session.root.CustomPhysicalProperties=session.originalPhysical end)
 		pcall(function()session.root.Massless=session.originalMassless end)
@@ -3705,20 +4925,20 @@ function comboController:Finish(reason)
 		session.root.AssemblyLinearVelocity=Vector3.zero
 	end)
 	if session.controls and session.restoreControls then pcall(function()session.controls:Enable()end) end
+	if smoothMovement then smoothMovement.goal=nil end
 	self.status=reason or "Waiting for combo"
 	showerController:ResumeOthers()
 end
 
 function comboController:Begin(job, h, root)
 	fieldPositionPolicy:ReleaseIdle()
-	if not self:MobileTeam() and not fieldPositionPolicy:SmileyOnly() and not fieldPositionPolicy:StrictAllowed(job.position) then self:Finish("Outside strict quadrant");return end
 	meteorMovement:Release()
 	if self.session and self.session.key == job.key then return self.session end
 	self:Finish("Changing combo landing")
 	if showerController.active or self.closed or self:TravelBlocked() then return end
 	local env = type(getgenv)=="function" and getgenv() or _G
 	local key = "AtlasTemporaryPMS_" .. localPlayer.UserId
-	local s = {key=job.key,h=h,root=root,originalSpeed=h.WalkSpeed,leaseKey=key,lease={},previousLease=env[key],direction=Vector3.zero,speed=0}
+	local s = {key=job.key,h=h,root=root,originalSpeed=h.WalkSpeed,leaseKey=key,lease={},previousLease=env[key],direction=Vector3.zero,speed=0,yieldJob=job.yielding and job or nil,catchAll=job.catchAll==true}
 	pcall(function()
 		local module=localPlayer.PlayerScripts:FindFirstChild("PlayerModule")
 		if module then s.controls=require(module):GetControls();s.restoreControls=s.controls.controlsEnabled~=false;s.controls:Disable() end
@@ -3740,34 +4960,13 @@ function comboController:Drive(s)
 	s.lease.speed,s.lease.expires=s.speed,os.clock()+0.3
 	env[s.leaseKey]=s.lease
 	s.h.WalkSpeed=s.speed
-	if not s.travelling and (not self.atlasCatch or s.speed==0) then s.h:Move(s.direction,false) end
-end
-
-function comboController:TravelToField(job, session)
-	if not cfg.coconutteam.enabled or not self.travel or not job.field or job.field=="" then return false end
-	local here=self:FieldAt(session.root.Position)
-	if here and here.Name==job.field then
-		if session.travelling then threads:Cancel("comboFieldTravel");session.travelling=false;pcall(stopMovement) end
-		return false
-	end
-	if session.routeTried then return session.travelling end
-	session.routeTried=true
-	session.travelling=true
-	session.speed=math.max(180,cfg.coconutteam.maxspeed)
-	threads:Add("comboFieldTravel",function()
-		local ok,reached=pcall(self.travel,job.position,job.field,job.deadline)
-		if self.session==session then
-			session.travelling=false
-			if not ok or reached==false then pcall(stopMovement);self.status="Field travel interrupted; adjusting to landing" end
-		end
-	end)
-	return session.travelling
+	if not self.atlasCatch or s.speed==0 or s.yieldJob then s.h:Move(s.direction,false) end
 end
 
 function comboController:Tick()
 	if mondoHop and mondoHop.active then self:Finish("Mondo Hop priority");return end
 	local now=os.clock()
-	for key,chain in pairs(self.chains)do
+	for key,chain in pairs(self.chains) do
 		if chain.expires<=now then self.chains[key]=nil;self.chainCount-=1 end
 	end
 	for i=#self.records,1,-1 do
@@ -3777,218 +4976,121 @@ function comboController:Tick()
 			table.remove(self.records,i)
 		end
 	end
-	if not self:Managed() then self.ownPriority=false;self.comboPriority=false;self:Finish("Disabled");return end
-	if self:TravelBlocked() then
+	if not self:Managed() then
+		table.clear(self.mainZones)
+		table.clear(self.skipZones)
+		self.mainDebug="Main: Disabled"
 		self.ownPriority,self.comboPriority,self.privatePriority=false,false,false
-		self:Finish("Task travel protected; combo walking deferred");return
+		self:Finish("Disabled")
+		return
+	end
+	if self:TravelBlocked() then
+		table.clear(self.mainZones)
+		table.clear(self.skipZones)
+		self.ownPriority,self.comboPriority,self.privatePriority=false,false,false
+		self:Finish("Task travel protected; combo movement deferred")
+		return
 	end
 	local character=localPlayer.Character
 	local root=character and character:FindFirstChild("HumanoidRootPart")
-	if not root then self:Finish("No character");return end
-	local diskLanding=self:DiskLanding()
-	local private=self:PrivateLanding()
-	local own=private or self:LocalAltTurn() or self:OwnLanding() or self:OutsideMainLanding() or self:OutsideAltLanding() or diskLanding
-	local job=own
-	if not job and cfg.coconutteam.enabled then
-		for _, candidate in ipairs(self.jobs) do
-			if self:AcceptTeamJob(candidate) and candidate.deadline+0.12>now and candidate.leaseUntil>now then job=candidate;break end
-		end
-	elseif not job then
-		-- Independent outside-field mode has no ownership rotation and needs no coordinator.
-		local home=cfg.coconutteam.field~="" and cfg.coconutteam.field or cfg.autofarm.field1
-		for _, r in ipairs(self.records) do
-			if not self:MainOwned(r.owner) and r.field~=home and r.deadline>now and math.abs(r.position.Y-root.Position.Y)<=12 then
-				local d=(Vector3.new(r.position.X,root.Position.Y,r.position.Z)-root.Position).Magnitude
-				if math.max(0,d-5)/cfg.coconutteam.maxspeed+0.12<r.deadline-now then
-					if not job or r.deadline<job.deadline then job=r end
-				end
-			end
+	if not root then
+		table.clear(self.mainZones)
+		table.clear(self.skipZones)
+		self.ownPriority,self.comboPriority,self.privatePriority=false,false,false
+		self:Finish("No character")
+		return
+	end
+	self:SyncDisks(now)
+	local combos=self:ActiveCombos(now)
+	local myField=self:FieldAt(root.Position)
+	local catchAll=self:IsCatchAll()
+	local every=self:MainChimeInterval()
+	if catchAll then
+		self.mainDebug="Catch All ON: Main rules ignored"
+	elseif self:IsMainAccount() then
+		self.mainDebug=string.format("Main: this account (own + alts every %d)",every)
+	else
+		local main=cfg.coconutcombo and cfg.coconutcombo.main
+		if type(main)=="string" and main~="" and main~="None" then
+			self.mainDebug=string.format("Main: %s (yields every %d)",main,every)
+		else
+			self.mainDebug="Main: NOT SET (set Main Account!)"
 		end
 	end
-	if not job then job=self:YieldLanding(root) end
-	if job and not self:MobileTeam() and not fieldPositionPolicy:SmileyOnly() and not fieldPositionPolicy:StrictAllowed(job.position) then job=nil;own=nil;private=nil end
-	if job and job.yielding then own=job end
-	self.privatePriority=private~=nil
-	self.ownPriority=own~=nil
-	self.comboPriority=job~=nil
-	local decision=(job and job.key or "none")..":"..tostring(job and job.yielding or false)
-	if self.traceDecision~=decision then
-		self.traceDecision=decision
-		self:Trace("decision",{key=job and job.key or "none",owner=job and job.owner or "unknown",role=self:Role() or "unassigned",
-			action=job and (job.yielding and "yield" or "catch") or "skip",private=self.privatePriority,
-			managed=self:Managed(),stop=state.stop==true,activity=tostring(state.activityStatus)})
-	end
-	if job and showerController.active and showerController.cancel then showerController.cancel("Combo catching has priority") end
-	local available,h,root=self:Available()
+	local job=catchAll and self:AnyFieldComboLanding(root,combos,now,myField)
+		or (self:OwnComboLanding(root,combos,now,myField) or (self:IsMainAccount() and self:MainInterceptComboLanding(root,combos,now,myField) or self:MainComboLanding(root,combos,now,myField)))
+	if job and catchAll then job.catchAll=true end
+	self.privatePriority=(job~=nil and job.private==true)
+	self.ownPriority=(job~=nil)
+	self.comboPriority=(job~=nil)
+	if job and showerController.active and showerController.cancel then showerController.cancel("Coconut Combo has priority") end
+	local available,h,activeRoot=self:Available(catchAll and job~=nil)
 	if not available then self:Finish("Busy with another activity");return end
-	if self.session and (self.session.root~=root or self.session.h~=h) then self:Finish("Character changed") end
+	if self.session and (self.session.root~=activeRoot or self.session.h~=h) then self:Finish("Character changed") end
 	if not job then
-		local reason=cfg.coconutteam.enabled and "Waiting for assignment" or "Waiting for outside-field combo"
-		if cfg.coconutteam.enabled and not self:Role() then reason="This account is not selected in Coconut Team"
-		elseif #self.records==0 and not next(self.disks or {}) then reason="No combo target detected" end
-		self:Finish(reason);return
+		self:Finish("Waiting for combo")
+		return
 	end
-	local s=self:Begin(job,h,root)
+	local s=self:Begin(job,h,activeRoot)
 	if not s then return end
-	if self:TravelToField(job,s) then self:Drive(s);self.status="Following combo to "..job.field;return end
-	local delta=Vector3.new(job.position.X-root.Position.X,0,job.position.Z-root.Position.Z)
+	local delta=Vector3.new(job.position.X-activeRoot.Position.X,0,job.position.Z-activeRoot.Position.Z)
 	local d=delta.Magnitude
-	-- Full-speed approach with a short final step; the observed deadline controls holding.
-	local cap=math.max(180,cfg.coconutteam.maxspeed)
-	-- Commit immediately and shorten the final step; do not wait for the fall timer.
+	local cap=math.max(180,tonumber(cfg.coconutcombo.maxspeed) or 180)
 	local elapsed=now-(s.lastUpdate or (now-1/30))
 	s.lastUpdate=now
 	s.speed=d>0.5 and math.min(cap,d/math.max(0.05,elapsed+1/60)) or 0
 	s.direction=d>0.5 and delta.Unit or Vector3.zero
 	if d<=0.5 then
-		local v=root.AssemblyLinearVelocity
-		root.AssemblyLinearVelocity=Vector3.new(0,v.Y,0)
-		root.AssemblyAngularVelocity=Vector3.zero
+		local v=activeRoot.AssemblyLinearVelocity
+		activeRoot.AssemblyLinearVelocity=Vector3.new(0,v.Y,0)
+		activeRoot.AssemblyAngularVelocity=Vector3.zero
 	end
-	s.yieldJob=job.yielding and job or nil
+	s.yieldJob=nil
 	s.target=s.target or {Name=true}
 	s.target.Position,s.target.ExpiresAt=job.position,job.deadline
 	self:Drive(s)
-	if self.atlasCatch and not s.travelling and not threads:Get("comboAtlasCatch") then
+	if self.atlasCatch and not threads:Get("comboAtlasCatch") then
 		threads:Add("comboAtlasCatch",function()self.atlasCatch(s.target,s)end)
 	end
-	self.status=job.yielding and "Moving clear for main solo catch" or string.format("Catching %s combo | %.0f PMS",job.owner or "outside",s.speed)
-end
-
-function comboController:Roster()
-	local c=cfg.coconutteam
-	local catchers={}
-	for _,key in ipairs({"catcher1","catcher2","catcher3"}) do if c[key]~="" and c[key]~="None" then catchers[#catchers+1]=c[key] end end
-	return {main=c.main,alts={c.alt1,c.alt2},catchers=catchers,field=c.field~="" and c.field or cfg.autofarm.field1}
-end
-
-function comboController:KeepLanding()
-	local now=os.clock()
-	local kept={}
-	local available,_,root=self:Available()
-	if available and root then
-		for _,j in ipairs(self.jobs)do
-			if not self:MainOwned(j.owner) and j.leaseUntil>now and j.deadline+0.12>now then
-				local delta=Vector3.new(j.position.X-root.Position.X,0,j.position.Z-root.Position.Z)
-				if delta.Magnitude<=9 and math.abs(j.position.Y-root.Position.Y)<=7 then kept[1]=j;break end
-			end
-		end
-	end
-	self.jobs=kept
-	return kept
-end
-
-function comboController:Sync()
-	local c=cfg.coconutteam
-	if c.url=="" or c.key=="" then self.status="Paste the launcher's connection code";return false end
-	local available,h,root=self:Available()
-	local char=localPlayer.Character
-	root=root or (char and char:FindFirstChild("HumanoidRootPart"))
-	h=h or (char and char:FindFirstChildOfClass("Humanoid"))
-	if not root or not h then return false end
-	local started=os.clock()
-	local list={}
-	for _,r in ipairs(self.records) do
-		if r.owner and not self:MainOwned(r.owner) and r.deadline>started then
-			list[#list+1]={key=r.key,owner=r.owner,pos={r.position.X,r.position.Y,r.position.Z},ttl=r.deadline-started-math.min((self.roundTrip or 0.2)/2,1),points=r.points,field=r.field}
-		end
-	end
-	self.seq+=1
-	local speed=self.session and c.maxspeed or math.max(h.WalkSpeed,c.maxspeed)
-	local payload={protocol=2,active_key=self.session and self.session.key or "",username=localPlayer.Name,server=game.JobId,session=self.sessionId,seq=self.seq,sample_age=math.min((self.roundTrip or 0.2)/2,1),
-		pos={root.Position.X,root.Position.Y,root.Position.Z},speed=speed,busy=not available or (self.ownPriority and not self.privatePriority),
-		roster=self:Roster(),targets=list}
-	if not available then self:Finish("Busy with another activity");payload.active_key="" end
-	local generation=self.generation
-	local ok,response=pcall(http_request,{Url=c.url.."/v1/sync",Method="POST",Headers={["Content-Type"]="application/json",Authorization="Bearer "..c.key},Body=HttpService:JSONEncode(payload),Timeout=3})
-	if generation~=self.generation or self.closed or not c.enabled then return false end
-	local elapsed=os.clock()-started
-	if not ok or not response or response.StatusCode~=200 then
-		self:KeepLanding();self.status="Coordinator unavailable; no new catches assigned"
-		if ok and response and response.StatusCode==400 then
-			local parsed,problem=pcall(HttpService.JSONDecode,HttpService,response.Body)
-			if parsed and type(problem)=="table" and type(problem.error)=="string" then self.status=problem.error end
-		elseif ok and response and response.StatusCode==401 then self.status="Connection code rejected; paste the current launcher code" end
-		return false
-	end
-	local decoded,data=pcall(HttpService.JSONDecode,HttpService,response.Body)
-	if not decoded or type(data)~="table" or not data.ok or type(data.jobs)~="table" then
-		self.jobs={};self.status=type(data)=="table" and (data.message or "Coordinator rejected settings") or "Invalid coordinator reply";return false
-	end
-	if data.protocol~=2 then self.jobs={};self.status="Update coordinator PC to catch-timing v2, then reconnect";return false end
-	local jobs={}
-	for _,j in ipairs(data.jobs) do
-		if #jobs>=1 then break end
-		if self:MainOwned(j.owner) then continue end
-		if type(j.pos)=="table" and #j.pos==3 and type(j.ttl)=="number" and type(j.lease)=="number"
-			and type(j.pos[1])=="number" and type(j.pos[2])=="number" and type(j.pos[3])=="number" then
-			local deadline=os.clock()+math.min(j.ttl,12)-elapsed
-			local target=Vector3.new(table.unpack(j.pos))
-			-- The local FX observation is more precise than an HTTP round trip.
-			-- Do not walk away before impact just because a conservative TTL ended early.
-			for _,r in ipairs(self.records)do
-				if r.deadline+0.12>os.clock() and r.owner and type(j.owner)=="string"
-					and string.lower(r.owner)==string.lower(j.owner) and (r.position-target).Magnitude<2 then
-					deadline=r.deadline;break
-				end
-			end
-			local lease=math.min(j.lease,12.5)-elapsed
-			if deadline+0.12>os.clock() and lease>0 then
-				local targetField=self:FieldAt(target)
-				local candidate={key=j.key,owner=j.owner,position=target,field=targetField and targetField.Name or "",deadline=deadline,leaseUntil=os.clock()+lease}
-				if self:AcceptTeamJob(candidate) then jobs[#jobs+1]=candidate end
-			end
-		end
-	end
-	if #jobs==0 then jobs=self:KeepLanding() end
-	self.jobs=jobs
-	self.status=data.message or "Connected"
-	self.roundTrip=elapsed
-	return true
+	local stackText=job.stack~=nil and (tostring(job.stack).."x") or "?"
+	local isOwn=job.ownerLower==string.lower(localPlayer.Name)
+	local verb=(self:IsMainAccount() and not isOwn and not catchAll) and "Intercepting" or "Catching"
+	local label=isOwn and "own" or tostring(job.owner or (catchAll and "field" or (self:IsMainAccount() and "alt" or cfg.coconutcombo.main)))
+	self.status=string.format("%s %s combo (%s) | %.0f PMS",verb,label,stackText,s.speed)
 end
 
 function comboController:Configure()
-	self.mainField,self.mainFieldCandidate,self.mainFieldSample,self.mainFieldSeen=nil,nil,nil,nil
-	self.generation+=1
 	self:Finish("Settings changed")
-	table.clear(self.jobs)
-	threads:Cancel("comboTeamSync")
+	table.clear(self.mainZones)
+	table.clear(self.skipZones)
+	if not self:Managed() then self.mainDebug="Main: Disabled" end
 	if self:Managed() and self.installObserver then self:installObserver() end
-	if not cfg.coconutteam.enabled or self.closed then return end
-	threads:Add("comboTeamSync",function()
-		local failures=0
-		while not self.closed and cfg.coconutteam.enabled do
-			local ok,result=pcall(function()return self:Sync()end)
-			if ok and result then failures=0 else failures=math.min(failures+1,4);self:KeepLanding() end
-			task.wait(failures==0 and 0.15 or math.min(4,0.5*2^(failures-1)))
-		end
-	end)
 end
 
 function comboController:Start()
 	if self.started then return end
 	self.started=true
-	self.sessionId=HttpService:GenerateGUID(false)
 	local fx=gameApi.Events and gameApi.Events:FindFirstChild("LocalFX")
 	if fx and fx:IsA("RemoteEvent") then
-		connections:Add("comboTeamFX",fx.OnClientEvent:Connect(function(name,data)
+		connections:Add("comboComboFX",fx.OnClientEvent:Connect(function(name,data)
 			if type(data)=="table" then pcall(function()self:Observe(name,data)end) end
 		end))
 		self.observesRemote=true
 	end
-	local elapsed=0
-	connections:Add("comboTeamTick",RunService.Heartbeat:Connect(function(dt)
+	local elapsed,uiElapsed=0,0
+	connections:Add("comboComboTick",RunService.Heartbeat:Connect(function(dt)
+		local hasActivity=self.active or #self.records>0 or (self.disks and next(self.disks)~=nil)
 		elapsed+=dt
-		if elapsed<0.03 then return end
+		if not hasActivity and elapsed<0.25 then return end
 		elapsed=0
 		local ok,err=pcall(function()self:Tick()end)
 		if not ok then self:Finish("Combo movement stopped by error");self.status=tostring(err) end
-		if self.statusLabel then self.statusLabel.Text="Team: "..self.status end
-		if self.ownerLabel then self.ownerLabel.Text="Last combo owner: "..(self.lastOwner or "waiting for a new combo") end
-		if self.effectLabel then self.effectLabel.Text="Tracking: "..(self.effectStatus or "waiting for combo FX") end
-		if self.debugLabel then
-			local disks=0;for _ in pairs(self.disks or {})do disks+=1 end
-			self.debugLabel.Text=string.format("FX: %d | Atlas: %d | Assigned: %d | Role: %s | RTT: %.0f ms",#self.records,disks,#self.jobs,self:Role() or "unassigned",(self.roundTrip or 0)*1000)
+		uiElapsed+=dt
+		if uiElapsed>=0.1 then
+			uiElapsed=0
+			if self.statusLabel then self.statusLabel.Text="Combo: "..self.status end
+			if self.mainLabel then self.mainLabel.Text=self.mainDebug end
+			if self.effectLabel then self.effectLabel.Text="Tracking: "..(self.effectStatus or "waiting for combo") end
 		end
 	end))
 	local particles=workspace:FindFirstChild("Particles")
@@ -4002,84 +5104,65 @@ end
 
 function comboController:Shutdown()
 	self.closed=true
-	self.generation+=1
-	threads:Cancel("comboTeamSync")
-	connections:Cancel("comboTeamTick")
-	connections:Cancel("comboTeamFX")
+	connections:Cancel("comboComboTick")
+	connections:Cancel("comboComboFX")
+	connections:Cancel("comboPlayerAdded")
 	self:Finish("Unloaded")
 	if self.disks then table.clear(self.disks) end
 	self.atlasTargets=nil
 	self.taskTravel=nil
-	if self.trace then table.clear(self.trace) end
-	table.clear(self.records);table.clear(self.byKey);table.clear(self.jobs);table.clear(self.chains);self.chainCount=0
+	table.clear(self.records);table.clear(self.byKey);table.clear(self.chains);table.clear(self.mainZones);table.clear(self.skipZones);self.chainCount=0
+	self.mainDebug="Main: Disabled"
 end
 
 function comboController:BuildMenu(tab)
-	local folder=tab.AddFolder("Coconut Team")
-	folder.AddSwitch("Coordinate Coconut Team",function()self:Configure()end,"coconutteam","enabled")
-	folder.AddSwitch("Fast Combo Catching",function()self:Configure()end,"coconutteam","fast")
-	local followSelector=folder.AddSwitch("Follow Main Between Fields",function()self:Configure()end,"coconutteam","followmain",{Tooltip="Spawning alts follow the main into each settled field and farm there, including during RBC. Enable Auto Farm on the alts. Outside catchers retain their selected field."})
-	folder.AddLabel("Mobile team follows the main field; turn follow off to use the fixed Team Field.")
-	folder.AddLabel("Main combo: spawning alts in the main/team field; outside catchers in Outside Catch Field.")
-	folder.AddLabel("Main catches 0x, then helps every N shared drops in the same field. Spawners catch their own 0x locally.")
-	folder.AddLabel("Keep the help interval identical on every client; Copy Team Code includes it.")
-	folder.AddLabel("Alt combo: 0x owner; odd stacks main solo when reachable; helpers keep unreachable drops alive.")
-	folder.AddLabel("Temporary 10x root density during combo movement; original properties restore afterward.")
-	folder.AddLabel("Team controls override Farm Combo Coconuts; that regular switch is not required.")
-	folder.AddLabel("Fast mode works with autofarm off. Outside catchers need this enabled.")
-	folder.AddLabel("Solo fast mode catches outside the selected team field without alternating.")
-	local names={"None"}
-	for _,p in ipairs(getService("Players"):GetPlayers())do names[#names+1]=p.Name end
-	local selectors={}
-	for _,entry in ipairs({{"Main Account","main"},{"Spawning Alt 1","alt1"},{"Spawning Alt 2","alt2"},{"Outside Catcher 1","catcher1"},{"Outside Catcher 2","catcher2"},{"Outside Catcher 3","catcher3"}})do
-		selectors[entry[2]]=folder.AddDropdown(entry[1],names,nil,function()self:Configure()end,"coconutteam",entry[2])
+	local folder=tab.AddFolder("Coconut Combo")
+	folder.AddSwitch("Enable Coconut Combo",function()self:Configure()end,"coconutcombo","enabled")
+	folder.AddSwitch("Catch All Combos in Field",function()self:Configure()end,"coconutcombo","catchall",{Tooltip="Catches every combo in your current field regardless of owner and ignores Main Account exit rules (for Coconut Field alts)."})
+	local playersService=getService("Players")
+	local names,seen={"None"},{None=true}
+	local savedMain=cfg.coconutcombo.main
+	if type(savedMain)=="string" and savedMain~="" and not seen[savedMain] then
+		seen[savedMain]=true
+		names[#names+1]=savedMain
 	end
-	local assistSelector=folder.AddSlider("Main Help Every N Shared Drops",function()self:Configure()end,2,10,"coconutteam","mainassist",{Left=true})
-	local fieldSelector=folder.AddDropdown("Team Field",availableFields,true,function()self:Configure()end,"coconutteam","field",{Field=true})
-	local outsideSelector=folder.AddDropdown("Outside Catch Field",availableFields,true,function()self:Configure()end,"coconutteam","outsidefield",{Field=true})
-	folder.AddSlider("Fast Combo Maximum Speed",function()self:Configure()end,30,180,"coconutteam","maxspeed",{Left=true})
-	folder.AddTextBox("Paste Connection / Team Code",function(text)
-		local ok,code=pcall(HttpService.JSONDecode,HttpService,text)
-		if not ok or type(code)~="table" or type(code.url)~="string" or type(code.key)~="string"
-			or #code.key<32 or #code.key>128 or not (string.match(code.url,"^https://[%w%.%-]+:?%d*$") or string.match(code.url,"^http://127%.0%.0%.1:%d+$")) then
-			ui.Notify("Coconut Team","Invalid connection code");return
+	for _,p in ipairs(playersService:GetPlayers()) do
+		if p and type(p.Name)=="string" and not seen[p.Name] then
+			seen[p.Name]=true
+			names[#names+1]=p.Name
 		end
-		cfg.coconutteam.url,cfg.coconutteam.key=code.url,code.key
-		for _,key in ipairs({"main","alt1","alt2","catcher1","catcher2","catcher3"})do
-			if type(code[key])=="string" and #code[key]<=20 then
-				cfg.coconutteam[key]=code[key]
-				selectors[key].Add(code[key]);selectors[key].SetValue(code[key])
+	end
+	local mainDropdown=folder.AddDropdown("Main Account",names,nil,function()self:Configure()end,"coconutcombo","main")
+	local initialMain=(type(savedMain)=="string" and savedMain~="" and savedMain~="None") and savedMain or nil
+	folder.AddTextBox("Main Account Username",function(text)
+		local trimmed=string.match(tostring(text or ""),"^%s*(.-)%s*$")
+		local value=(trimmed and trimmed~="") and trimmed or "None"
+		cfg.coconutcombo.main=value
+		if not seen[value] then
+			seen[value]=true
+			pcall(function() mainDropdown.Add(value) end)
+		end
+		pcall(function() mainDropdown.SetValue(value) end)
+		saveConfig()
+		self:Configure()
+	end,initialMain,true)
+	if playersService.PlayerAdded then
+		connections:Add("comboPlayerAdded",playersService.PlayerAdded:Connect(function(player)
+			local pname=player and player.Name
+			if type(pname)=="string" and pname~="" and not seen[pname] then
+				seen[pname]=true
+				pcall(function() mainDropdown.Add(pname) end)
 			end
-		end
-		if type(code.mainassist)=="number" and code.mainassist>=2 and code.mainassist<=10 then
-			cfg.coconutteam.mainassist=math.floor(code.mainassist)
-			if assistSelector then assistSelector.Set(cfg.coconutteam.mainassist) end
-		end
-		if type(code.followmain)=="boolean" then cfg.coconutteam.followmain=code.followmain;followSelector.Set(code.followmain) end
-		if type(code.field)=="string" and availableFields[code.field] then cfg.coconutteam.field=code.field;fieldSelector.SetValue(code.field) end
-		if type(code.outsidefield)=="string" and availableFields[code.outsidefield] then cfg.coconutteam.outsidefield=code.outsidefield;outsideSelector.SetValue(code.outsidefield) end
-		saveConfig();self:Configure();ui.Notify("Coconut Team","Connection and account settings saved")
-	end)
-	folder.AddButton("Copy Team Code",function()
-		local c=cfg.coconutteam
-		local copy=setclipboard or toclipboard
-		if not copy then ui.Notify("Coconut Team","Clipboard unavailable");return end
-		copy(HttpService:JSONEncode({url=c.url,key=c.key,main=c.main,alt1=c.alt1,alt2=c.alt2,catcher1=c.catcher1,catcher2=c.catcher2,catcher3=c.catcher3,field=c.field,outsidefield=c.outsidefield,mainassist=c.mainassist or 3,followmain=c.followmain==true}))
-		ui.Notify("Coconut Team","Paste this code into each team account")
-	end)
-	folder.AddButton("Copy Combo Diagnostics",function()
-		local copy=setclipboard or toclipboard
-		if not copy then ui.Notify("Coconut Team","Clipboard unavailable");return end
-		local ok,result=pcall(HttpService.JSONEncode,HttpService,self:Diagnostics())
-		if not ok then ui.Notify("Coconut Team","Could not encode diagnostics");return end
-		copy(result);ui.Notify("Coconut Team","Combo diagnostics copied")
-	end)
-	folder.AddButton("Reconnect Coordinator",function()self:Configure()end)
-	self.statusLabel=folder.AddLabel("Team: Disabled")
-	self.ownerLabel=folder.AddLabel("Last combo owner: waiting for a new combo")
-	self.debugLabel=folder.AddLabel("Detected: 0 | Assigned: 0 | RTT: waiting")
-	self.effectLabel=folder.AddLabel("Tracking: waiting for combo FX")
-	folder.AddLabel("One launcher for all computers. All accounts must be in the same Roblox server.")
+		end))
+	end
+	folder.AddSlider("Fast Combo Maximum Speed",function()self:Configure()end,30,240,"coconutcombo","maxspeed",{Left=true})
+	folder.AddSlider("Main: Catch Every Nth Drop",function()self:Configure()end,0,10,"coconutcombo","mainevery",{Left=true})
+	self.statusLabel=folder.AddLabel("Combo: Disabled")
+	self.mainLabel=folder.AddLabel(self.mainDebug or "Main: Disabled")
+	self.effectLabel=folder.AddLabel("Tracking: waiting for combo")
+	folder.AddLabel("Alts chase only their own combo + Main's combo, letting Main catch every Nth drop.")
+	folder.AddLabel("Main catches own + alts' combos on every Nth drop (e.g. 3x, 6x, 9x); no circle scanning.")
+	folder.AddLabel("Coconut Field alts: turn ON Catch All Combos in Field to catch everything in that field.")
 	folder.Toggle(true,true)
 end
 
@@ -4145,6 +5228,7 @@ function bloomController:Select(opts)
 		if not stem or not stem.Parent or not tracked.blooms[stem.Parent] or (opts.area and not fieldPositionPolicy:Allowed(stem.Position,opts)) then return false end
 		local field = getFieldAt(stem.Position)
 		if not (opts.ignorefield and field or not opts.ignorefield and field == currentField) then return false end
+		if comboController and comboController:BlocksMove(stem.Position) then return false end
 		return not opts.avoid or isPathClear(stem.Position, opts.avoid)
 	end
 	if eligible(self.target) then
@@ -4297,7 +5381,7 @@ do
 		end
 	end))
 
-	local title = "Atlas+ [VI4]"
+	local title = "Atlas+ [VI5]"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -4994,6 +6078,7 @@ do
 
 		indicator.MouseButton1Click:Connect(function()
 			visible = not visible
+			state.uiCollapsed = not visible
 			clone.Frame.Visible = visible
 			TweenService:Create(ImageLabel, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = visible and UDim2.new(0, vector22.X, 0, vector22.Y) or UDim2.new(0, vector22.X, 0, 25) }):Play()
 			TweenService:Create(indicator, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Rotation = visible and 90 or 180 }):Play()
@@ -5327,10 +6412,6 @@ do
 						if callback then
 							callback(false)
 						end
-					elseif not (not options or not options.FaceFires or cfg.face.fires) then
-						ui.Notify(text, "Face fires must be enabled")
-						configTable[configKey] = false
-						saveConfig()
 					elseif not options or not options.Cannon or cfg.vars.movement ~= "Walk" or cfg.vars.cannon then
 						if not options or not options.Group or localPlayer:IsInGroup(3982592) then
 							isOn = true
@@ -5356,8 +6437,6 @@ do
 						ui.Notify(text, "Tween must be enabled in config tab")
 					elseif not isOn and options and options.Hook and (not isfunctionhooked or not restorefunction or not setthreadidentity or not getthreadidentity or getthreadidentity() < 8) then
 						ui.Notify(text, "Your exploit does not support hooking functions")
-					elseif not isOn and options and options.FaceFires and not cfg.face.fires then
-						ui.Notify(text, "Face fires must be enabled")
 					elseif not isOn and options and options.Cannon and cfg.vars.movement == "Walk" and not cfg.vars.cannon then
 						ui.Notify(text, "You must enable the red cannon")
 					elseif not isOn and options and options.Group and not localPlayer:IsInGroup(3982592) then
@@ -7951,6 +9030,7 @@ do
 		partycogturret = {},
 		partymegamech = {},
 	}
+	ultraAntiLag.tracked = tracked
 
 	connections:Add("runtimeCacheMaintenance", RunService.Heartbeat:Connect((function()
 		local elapsed, pruneElapsed = 0, 0
@@ -8004,11 +9084,23 @@ do
 			end
 			for _, list in pairs(tracked) do
 				if type(list) == "table" then
-					for key in pairs(list) do
-						if typeof(key) == "Instance" and not key.Parent then list[key] = nil end
+					for key, value in pairs(list) do
+						if (typeof(key) == "Instance" and not key.Parent)
+							or (typeof(value) == "Instance" and not value.Parent) then
+							list[key] = nil
+						end
 					end
 				end
 			end
+			if visualOptimizer and visualOptimizer.originals then
+				for object in pairs(visualOptimizer.originals) do
+					if typeof(object) == "Instance" and not object.Parent then
+						visualOptimizer.originals[object] = nil
+					end
+				end
+			end
+			if ultraAntiLag and ultraAntiLag.PruneBees then ultraAntiLag:PruneBees() end
+			if ultraAntiLag and ultraAntiLag.PruneTransient then ultraAntiLag:PruneTransient() end
 		end
 	end)()))
 
@@ -8331,7 +9423,7 @@ do
 				if state.coconuts then
 					state.coconuts += 1
 				end
-			elseif n.Size.X > 20 and n.Size.X < 40 and (cfg.autofarm.farmcoconuts or cfg.autofarm.farmcombococonuts or cfg.convert.coconut or comboController:Managed()) then
+			elseif n.Size.X > 20 and n.Size.X < 40 and (cfg.autofarm.farmcoconuts or cfg.convert.coconut or comboController:Managed()) then
 				if n:FindFirstChild("GuiAttach") then
 					tracked.combococonuts[n] = true
 					comboController:TrackDisk(n)
@@ -8348,11 +9440,11 @@ do
 						end
 					end)
 
-					task.wait(0.25)
-
-					if P then
-						P:Disconnect()
-					end
+					task.delay(0.25, function()
+						if P and P.Connected then
+							P:Disconnect()
+						end
+					end)
 				end
 			elseif n.Size.X == 10 and cfg.combat.killvicious then
 				tracked.avoid[n] = 8
@@ -8379,16 +9471,16 @@ do
 
 				P = n.ChildAdded:Connect(function(l)
 					if l.Name == "Part" then
-						tracked.avoid[n.Part] = 20
+						tracked.avoid[l] = 20
 						P:Disconnect()
 					end
 				end)
 
-				task.wait(0.25)
-
-				if P then
-					P:Disconnect()
-				end
+				task.delay(0.25, function()
+					if P and P.Connected then
+						P:Disconnect()
+					end
+				end)
 			end
 		elseif L == "StickBugTotem" and cfg.stickbug.enabled then
 			tracked.totems[n] = true
@@ -8436,7 +9528,8 @@ do
 		elseif H == "Triangle" then
 			tracked.triangulate[n] = nil
 		elseif H == "Spinner" then
-			tracked.avoid[n.Part] = nil
+			local p = n:FindFirstChild("Part")
+			if p then tracked.avoid[p] = nil end
 		elseif H == "StickBugTotem" then
 			tracked.totems[n] = nil
 		elseif H == "PollenHealthBar" then
@@ -8501,20 +9594,33 @@ do
 			connections:Cancel("dupedtokens")
 			connections:Cancel("dupedtokens2")
 			connections:Cancel("dupedPending")
+			connections:Cancel("dupedTokensFolder")
 			table.clear(tracked.dupedbear)
 			table.clear(tracked.dupedsmiley)
 			table.clear(tracked.dupedtokens)
 			return
 		end
 		if connections:Get("dupedtokens") then return end
-		local folder = workspace.Camera:FindFirstChild("DupedTokens")
-		if not folder then return end
+		local cam = workspace.CurrentCamera or workspace:FindFirstChild("Camera")
+		local folder = cam and cam:FindFirstChild("DupedTokens")
+		if not folder then
+			if cam and not connections:Get("dupedTokensFolder") then
+				connections:Add("dupedTokensFolder", cam.ChildAdded:Connect(function(child)
+					if child.Name == "DupedTokens" then
+						connections:Cancel("dupedTokensFolder")
+						watchDupedTokens(true)
+					end
+				end))
+			end
+			return
+		end
+		connections:Cancel("dupedTokensFolder")
 		local pending = {}
 		local bears = { ["1472425802"]=true, ["1472580249"]=true, ["1472532912"]=true,
 			["2032949183"]=true, ["1472491940"]=true, ["1489734171"]=true, ["1837410537"]=true }
 		local function classify(child, started)
 			if child.Parent ~= folder or not child:IsA("BasePart") then return true end
-			local decal = child:FindFirstChild("FrontDecal")
+			local decal = child:FindFirstChild("FrontDecal") or child:FindFirstChild("BackDecal") or child:FindFirstChildOfClass("Decal")
 			local id = decal and string.match(decal.Texture, "%d+")
 			if not id then return false end
 			if id == "5877939956" then tracked.dupedsmiley[child] = started
@@ -8533,9 +9639,15 @@ do
 			tracked.dupedsmiley[child] = nil
 			tracked.dupedtokens[child] = nil
 		end))
-		connections:Add("dupedPending", RunService.Heartbeat:Connect(function()
+		local pendingElapsed = 0
+		connections:Add("dupedPending", RunService.Heartbeat:Connect(function(dt)
+			if next(pending) == nil then pendingElapsed = 0; return end
+			pendingElapsed += dt
+			if pendingElapsed < 0.15 then return end
+			pendingElapsed = 0
+			local now = os.clock()
 			for child, started in pairs(pending) do
-				if classify(child, started) or os.clock() - started > 30 then pending[child] = nil end
+				if classify(child, started) or now - started > 30 then pending[child] = nil end
 			end
 		end))
 		for _, child in ipairs(folder:GetChildren()) do added(child) end
@@ -8543,7 +9655,7 @@ do
 
 	watchStations = function(enable)
 		if not enable then
-			if cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise or cfg.rbc.precise then return end
+			if cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise or cfg.rbc.precise or cfg.autofarm.precisionupkeep~=false then return end
 			connections:Cancel("stations")
 			connections:Cancel("stations2")
 			connections:Cancel("stationPending")
@@ -8570,6 +9682,7 @@ do
 		end))
 		local elapsed = 0
 		connections:Add("stationPending", RunService.Heartbeat:Connect(function(dt)
+			if next(pending) == nil then elapsed = 0; return end
 			elapsed += dt
 			if elapsed < 0.25 then return end
 			elapsed = 0
@@ -8578,7 +9691,46 @@ do
 			end
 		end))
 		for _, child in ipairs(folder:GetChildren()) do added(child) end
+		if type(watchPreciseFX) == "function" then watchPreciseFX(true) end
 	end
+
+	watchPreciseFX = function(enable)
+		if not enable then
+			if cfg.autofarm.precisionupkeep ~= false or cfg.convert.standInPrecise or cfg.rbc.precise then return end
+			connections:Cancel("preciseFX")
+			return
+		end
+		if connections:Get("preciseFX") then return end
+		local fx = gameApi.Events and gameApi.Events:FindFirstChild("LocalFX")
+		if not (fx and fx:IsA("RemoteEvent")) then return end
+		connections:Add("preciseFX", fx.OnClientEvent:Connect(function(effectName, effectData)
+			if effectName ~= "LocalTargetPracticeBeam" or type(effectData) ~= "table" then return end
+			local action = effectData.Action
+			local id = effectData.ID
+			if action == "Make" and effectData.Player == localPlayer and id ~= nil and typeof(effectData.Pos) == "Vector3" then
+				tracked.precise2[id] = {
+					Name = true,
+					ID = id,
+					Position = effectData.Pos,
+					Mark = effectData.Mark == true,
+					Group = effectData.FEID,
+					Touched = false,
+					ExpiresAt = os.clock() + 5.0,
+				}
+				tracked.precisegroup[id] = effectData.FEID
+			elseif action == "Touch" and id ~= nil then
+				local entry = tracked.precise2[id]
+				if entry then entry.Touched = true end
+			elseif action == "TurnPurple" and id ~= nil then
+				local entry = tracked.precise2[id]
+				if entry then entry.Mark = true end
+			elseif (action == "Destroy" or action == "Remove" or action == "Shoot") and id ~= nil then
+				tracked.precise2[id] = nil
+				tracked.precisegroup[id] = nil
+			end
+		end))
+	end
+	ultraAntiLag.watchPreciseFX = watchPreciseFX
 
 	watchAlerts = function(enable)
 		if not (not enable or connections:Get("alert")) then
@@ -8728,18 +9880,51 @@ do
 
 	watchFlames = function(enable)
 		if not enable or connections:Get("flames") then
-			if not enable and not cfg.face.fires and not cfg.autofarm.farmfires and not cfg.autofarm.autoscorchingstar then
+			if not enable and not cfg.face.optimalflames and not cfg.autofarm.farmfires and not cfg.autofarm.autoscorchingstar then
 				connections:Cancel("flames")
 				connections:Cancel("flames2")
+				connections:Cancel("flamesFolder")
 			end
 		else
-			connections:Add("flames", workspace.PlayerFlames.ChildAdded:Connect(function(child)
-				tracked.flames[child] = os.clock()
+			local pfFolder = workspace:FindFirstChild("PlayerFlames")
+			if not pfFolder then
+				if not connections:Get("flamesFolder") and workspace.ChildAdded then
+					connections:Add("flamesFolder", workspace.ChildAdded:Connect(function(child)
+						if child.Name == "PlayerFlames" then
+							connections:Cancel("flamesFolder")
+							if cfg.face.optimalflames or cfg.autofarm.farmfires or cfg.autofarm.autoscorchingstar then
+								watchFlames(true)
+							end
+						end
+					end))
+				end
+				return
+			end
+			connections:Cancel("flamesFolder")
+			connections:Add("flames", pfFolder.ChildAdded:Connect(function(child)
+				local now = os.clock()
+				tracked.flames[child] = now
+				if flameController and flameController.ObserveAdded then
+					flameController:ObserveAdded(child, now, false)
+				end
 			end))
 
-			connections:Add("flames2", workspace.PlayerFlames.ChildRemoved:Connect(function(child)
+			connections:Add("flames2", pfFolder.ChildRemoved:Connect(function(child)
+				if flameController and flameController.ObserveRemoved then
+					flameController:ObserveRemoved(child)
+				end
 				tracked.flames[child] = nil
 			end))
+
+			for _, child in ipairs(pfFolder:GetChildren()) do
+				if tracked.flames[child] == nil then
+					local now = os.clock()
+					tracked.flames[child] = now
+					if flameController and flameController.ObserveAdded then
+						flameController:ObserveAdded(child, now, true)
+					end
+				end
+			end
 		end
 	end
 
@@ -9511,6 +10696,11 @@ local function walkTo(target, timeout, range)
 		error("return", 0)
 	end
 
+	local inCurrentField = currentField and getFieldAt(target) == currentField and getFieldAt(getRootPart().Position) == currentField
+	if inCurrentField and comboController and comboController:BlocksMove(target) then
+		return
+	end
+
 	if range ~= 0 then
 		if distanceTo(target, true) < (range or 5) then
 			return
@@ -9530,6 +10720,16 @@ local function walkTo(target, timeout, range)
 	end
 
 	while not finished do
+		if inCurrentField and comboController and comboController:BlocksMove(target) then
+			pcall(function() getHumanoid():Move(Vector3.zero, false) end)
+			connections:Cancel("movetofinished")
+			return
+		end
+		if inCurrentField and range == 0 and state.activityStatus == 1 and cfg and cfg.autofarm and cfg.autofarm.precisionupkeep ~= false
+			and gatheringPriorities and gatheringPriorities.HasActivePrecisionTargets and gatheringPriorities:HasActivePrecisionTargets() then
+			connections:Cancel("movetofinished")
+			return
+		end
 		if not (not (os.clock() - now < (timeout or 5)) or not (getHumanoid().Health > 0)) then
 			if range == 0 then
 				RunService.Heartbeat:Wait()
@@ -9697,6 +10897,7 @@ do
 			end
 		end
 		for _,part in ipairs(character:GetDescendants()) do rememberPart(part) end
+		if state.tweenPartsAdded then state.tweenPartsAdded:Disconnect(); state.tweenPartsAdded=nil end
 		state.tweenPartsAdded=character.DescendantAdded:Connect(rememberPart)
 		humanoid:ChangeState(Enum.HumanoidStateType.Physics)
 		local ownerThread=coroutine.running()
@@ -9894,18 +11095,29 @@ do
 		error("return",0)
 	end
 
-	connections:Add("fieldEdgeGuards",RunService.Heartbeat:Connect(function()
-		if meteorMovement.pulse and (os.clock()-meteorMovement.pulse>0.25 or state.stop or not cfg.autofarm.farmmeteorshowers) then meteorMovement:Release() end
-		local drive=fieldPositionPolicy.idleDrive
-		if drive then
-			if not cfg.autofarm.enabled or not cfg.autofarm.idlefieldloop or state.stop or state.activityStatus~=1
-				or currentField~=drive.field or comboController:TravelBlocked() or comboController.active or showerController.active or getHumanoid().Health<=0 then
-				fieldPositionPolicy:ReleaseIdle()
-			else fieldPositionPolicy:DriveIdle() end
-		end
-		fieldPositionPolicy:UpdateGuards(cfg.autofarm.enabled and not state.stop and state.activityStatus==1
-			and not comboController:TravelBlocked() and not comboController.active and not showerController.active)
-	end))
+	do
+		local guardElapsed, lastGuardAllowed = 0, nil
+		connections:Add("fieldEdgeGuards",RunService.Heartbeat:Connect(function(dt)
+			if meteorMovement.pulse and (os.clock()-meteorMovement.pulse>0.25 or state.stop or not cfg.autofarm.farmmeteorshowers) then meteorMovement:Release() end
+			local drive=fieldPositionPolicy.idleDrive
+			if drive then
+				local char=localPlayer and localPlayer.Character
+				local hum=char and char:FindFirstChildOfClass("Humanoid")
+				if not cfg.autofarm.enabled or not cfg.autofarm.idlefieldloop or state.stop or state.activityStatus~=1
+					or currentField~=drive.field or comboController:TravelBlocked() or comboController.active or showerController.active or not hum or hum.Health<=0 then
+					fieldPositionPolicy:ReleaseIdle()
+				else fieldPositionPolicy:DriveIdle() end
+			end
+			local allowed = cfg.autofarm.enabled and not state.stop and state.activityStatus==1
+				and not comboController:TravelBlocked() and not comboController.active and not showerController.active
+			guardElapsed += dt
+			if allowed ~= lastGuardAllowed or guardElapsed >= 0.2 then
+				guardElapsed = 0
+				lastGuardAllowed = allowed
+				fieldPositionPolicy:UpdateGuards(allowed)
+			end
+		end))
+	end
 
 	local randomWholeFieldPosition=randomFieldPosition
 	randomFieldPosition=function(options,...)
@@ -43030,6 +44242,8 @@ do
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
+					elseif iconId == "4528208186" then
+						buffs["Flame Fuel"] = true
 					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
@@ -43110,6 +44324,8 @@ do
 						buffs.PolarBear = nil
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = nil
+					elseif iconId == "4528208186" then
+						buffs["Flame Fuel"] = nil
 					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
 						buffs.Flame = nil
 						buffs.Graph.flameheat = nil
@@ -43186,6 +44402,8 @@ do
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
+					elseif iconId == "4528208186" then
+						buffs["Flame Fuel"] = true
 					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
@@ -43375,6 +44593,27 @@ do
 				if remainingBoost > 0 and not (not cfg.boosters.allowed["Red Field Booster"] or not (not not (state.bees >= 15) and not (not state.redhq or pickBoostedField(true)))) then
 					toyUse:Do("Red Field Booster")
 					topBoostField, remainingBoost = getBoostedFields()
+				end
+
+				if type(cfg.boosters.allowed) == "table" and cfg.boosters.allowed["Smooth Dice"] and remainingBoost > 0
+					and (not cfg.boosters.required or remainingBoost < cfg.boosters.wanted) then
+					local hasStrongerLoaded = loadedDice and inventory:Has({ ["Loaded Dice"] = 1 }, true, true)
+					local lastDiceUse = math.max(cache.Materials.smoothdice or 0, cache.Materials.usedice or 0, cache.Materials.loaded or 0)
+					local smoothActive = cache.Materials.smoothdice and os.time() - cache.Materials.smoothdice < 900
+					local fieldDiceActive = cache.Materials.dice1field and os.time() - cache.Materials.dice1field.time < 720
+					if not hasStrongerLoaded and os.time() - lastDiceUse > 2 and not smoothActive and not fieldDiceActive then
+						if inventory:Has({ ["Smooth Dice"] = 1 }, true, true) then
+							logger.log("Using item:", "Smooth Dice")
+							if inventory:Use("Smooth Dice") then
+								local now = os.time()
+								cache.Materials.usedice = now
+								cache.Materials.smoothdice = now
+								saveConfig(true)
+								task.wait(1)
+								topBoostField, remainingBoost = getBoostedFields()
+							end
+						end
+					end
 				end
 
 				if not (not loadedDice and not fieldDice and not glitter) then
@@ -44334,6 +45573,10 @@ do
 						end
 					end
 
+					if chosenBooster == "Field Dice" and cache.Materials.smoothdice and os.time() - cache.Materials.smoothdice < 720 then
+						chosenBooster = nil
+					end
+
 					if chosenBooster == "Loaded Dice" or not (not chosenBooster or not inventory:Has({ Glitter = 1, ["Field Dice"] = 1 }, true, true)) then
 						if chosenBooster == "Glitter" or chosenBooster == "Loaded Dice" then
 							setField(field)
@@ -44432,15 +45675,38 @@ do
 			["rbxassetid://1837410537"] = "dupedbear",
 			["http://www.roblox.com/asset/?id=5877939956"] = "dupedsmiley",
 		},
+		dupedids = {
+			["1472425802"] = "dupedbear",
+			["1472580249"] = "dupedbear",
+			["1472532912"] = "dupedbear",
+			["2032949183"] = "dupedbear",
+			["1472491940"] = "dupedbear",
+			["1489734171"] = "dupedbear",
+			["1837410537"] = "dupedbear",
+			["5877939956"] = "dupedsmiley",
+		},
 		list = {},
 		LocalFX = function(owner, effectName, effectData)
 			if not comboController.observesRemote then comboController:Observe(effectName, effectData) end
+			if type(effectData) ~= "table" then return true end
 			-- Keep the original landing markers for the disk-based trackers.
 			if effectName == "WarningDisk" or effectName == "FallingCoconut" or effectName == "MythicMeteor" then return true end
 			if effectName == "StarShowerGuide" or effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar" then return true end
+			if effectName == "LocalTargetPracticeBeam" and effectData.ID ~= nil then
+				local act = effectData.Action
+				if act == "TurnPurple" then
+					local entry = tracked.precise2[effectData.ID]
+					if entry then entry.Mark = true end
+				elseif act == "Destroy" or act == "Remove" or act == "Shoot" then
+					tracked.precise2[effectData.ID] = nil
+					tracked.precisegroup[effectData.ID] = nil
+					if not (cfg.antilag.precise or cfg.antilag.maxalt) then return true end
+					return false
+				end
+			end
 			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
 				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
-					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or cfg.antilag.precise) then
+					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or (cfg.antilag.precise or cfg.antilag.maxalt)) then
 						return true
 					end
 
@@ -44450,7 +45716,7 @@ do
 					end
 
 					if not (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
-						if not cfg.antilag.particles then
+						if not (cfg.antilag.particles or cfg.antilag.maxalt) then
 							return true
 						end
 
@@ -44467,11 +45733,13 @@ do
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
 								local lifetime = math.max(0, tonumber(effectData.T) or 0)
 								local flame = tracked.flames[effectData.P]
+								local nowClock = os.clock()
 								if type(flame) ~= "table" then
 									flame = {Name=true, Position=effectData.P}
 									tracked.flames[effectData.P] = flame
 								end
-								flame.ExpiresAt = os.clock() + lifetime
+								flame.SpawnTime = nowClock
+								flame.ExpiresAt = nowClock + lifetime
 								flame.T = math.min(lifetime, 6)
 								flame.Size = 1.4 + 0.35 * (flame.T - 1) / 5
 								flame.Dark = effectData.D
@@ -44502,7 +45770,7 @@ do
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
 							trackedEntry.ExpiresAt = os.clock() + 2.6
-						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not (cfg.autofarm.farmcombococonuts or comboController:Managed()) then
+						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not comboController:Managed() then
 							if not (effectData.Radius ~= 13 or not effectData.Friendly) then
 								local coconutEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
 								tracked.coconuts[coconutEntry] = true
@@ -44523,17 +45791,17 @@ do
 						preciseEntry.Touched = true
 					end
 
-					if not cfg.antilag.precise then
+					if not (cfg.antilag.precise or cfg.antilag.maxalt) then
 						return true
 					end
 				end
 			else
-				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
+				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark == true, Group = effectData.FEID, Touched = false }
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 
-				tracked.precise2[effectData.ID].ExpiresAt = os.clock() + 2.5
+				tracked.precise2[effectData.ID].ExpiresAt = os.clock() + 5.0
 
-				if not cfg.antilag.precise then
+				if not (cfg.antilag.precise or cfg.antilag.maxalt) then
 					return true
 				end
 			end
@@ -44558,7 +45826,10 @@ do
 			end
 		end,
 		StationSpawn = function(stationData)
-			tracked.marks[stationData.Id] = { Position = stationData.Model.Base.Position, Size = Vector2.new(stationData.Radius, 0) }
+			if type(stationData) ~= "table" or not stationData.Model or stationData.Id == nil then return end
+			local base = stationData.Model:FindFirstChild("Base")
+			if not base then return end
+			tracked.marks[stationData.Id] = { Position = base.Position, Size = Vector2.new(stationData.Radius or 10, 0) }
 			local now = os.clock()
 
 			while not stationData.Model:FindFirstChild("Sign") and os.clock() - now < 1 do
@@ -44572,7 +45843,8 @@ do
 			end
 		end,
 		TokenSpawn = function(tokenData)
-			if showerController.active or not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
+			if type(tokenData) ~= "table" or typeof(tokenData.Pos) ~= "Vector3" then return end
+			if showerController.active or not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tostring(tokenData.Icon or ""), "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
 				if tokenData.Icon ~= "rbxassetid://1629547638" then
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
 					tracked.tokens[tokenEntry] = true
@@ -44600,11 +45872,16 @@ do
 			end
 		end,
 		DupedTokenSpawn = function(owner, tokenData)
+			if type(tokenData) ~= "table" or tokenData.ID == nil or typeof(tokenData.Pos) ~= "Vector3" then return end
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
-			local listName = string.match(tostring(tokenData.Icon), "%d+") == "5877939956" and "dupedsmiley" or owner.dupedmap[tokenData.Icon] or "dupedtokens"
+			local iconId = string.match(tostring(tokenData.Icon or ""), "%d+")
+			local listName = (iconId and owner.dupedids and owner.dupedids[iconId]) or owner.dupedmap[tokenData.Icon] or "dupedtokens"
 			tracked[listName][tokenData.ID] = tokenEntry
 
-			tokenEntry.ExpiresAt = os.clock() + math.max(0, tokenData.EndTime - workspace.ServerTime.Value)
+			local serverTime = workspace:FindFirstChild("ServerTime")
+			local dur = (type(tokenData.EndTime) == "number" and serverTime and type(serverTime.Value) == "number")
+				and math.max(0, tokenData.EndTime - serverTime.Value) or 30
+			tokenEntry.ExpiresAt = os.clock() + dur
 		end,
 		DupedTokenDestroy = function(tokenId)
 			tracked.dupedbear[tokenId] = nil
@@ -44626,6 +45903,7 @@ do
 			end
 		end,
 	}
+	ultraAntiLag.tokenFilter = tokenFilter
 
 	memoryMatch = {
 		blacklist = {},
@@ -48007,7 +49285,9 @@ function bearCombat:Remaining()
 		end
 	end
 	for _, name in ipairs(names) do
-		local ok, tile = pcall(secureCall, gameApi.BuffTile, name)
+		local ok, tile
+		if gameApi.CachedBuffTile then ok, tile = pcall(gameApi.CachedBuffTile, gameApi, name)
+		else ok, tile = pcall(secureCall, gameApi.BuffTile, name) end
 		if ok and type(tile) == "table" and type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" then
 			local remaining = math.max(0, tile.TimerDur - (os.time() - tile.TimerStart))
 			self.remaining = self.remaining and math.min(self.remaining, remaining) or remaining
@@ -48084,7 +49364,9 @@ function rbcSafety:BuffTarget(options)
 			local count=label and tonumber(string.match(label.Text,"%d+")) or (label and 1 or 0)
 			local needed=count<entry[4]
 			if not needed then
-				local ok,tile=pcall(secureCall,gameApi.BuffTile,entry[1])
+				local ok,tile
+				if gameApi.CachedBuffTile then ok,tile=pcall(gameApi.CachedBuffTile,gameApi,entry[1])
+				else ok,tile=pcall(secureCall,gameApi.BuffTile,entry[1]) end
 				if ok and type(tile)=="table" and type(tile.TimerDur)=="number" and type(tile.TimerStart)=="number" then
 					needed=tile.TimerDur-(os.time()-tile.TimerStart)<=math.max(3,tile.TimerDur*.3)
 				end
@@ -48145,6 +49427,7 @@ function petalCollector:Eligible(petal, opts)
 	end
 	if self.passed[petal] or touchedMarks[petal] or (self.retryAt[petal] or 0) > os.clock() then return false end
 	local goal = petal.Position
+	if comboController and comboController:BlocksMove(goal) then return false end
 	if opts.area and not fieldPositionPolicy:Allowed(goal,opts) then return false end
 	if petal.Name == true then
 		if not opts.ignorefield and petal.ZoneName ~= currentFieldName then return false end
@@ -48184,11 +49467,16 @@ function petalCollector:Collect(first, opts)
 	while petal and count < 12 and os.clock() - batchStarted < 2 do
 		if state.stop or humanoid.Health <= 0 or localPlayer.Character ~= character or not self:Enabled(opts) then return false end
 		if self:Eligible(petal, opts) then
-			local started, progressAt, commandAt = os.clock(), os.clock(), -math.huge
+			local started, progressAt, commandAt, precCheck = os.clock(), os.clock(), -math.huge, 0
 			local bestSquared, contactAt = math.huge, nil
 			while tracked.petals[petal] and (petal.Name == true or petal.Parent) do
 				if state.stop or humanoid.Health <= 0 or localPlayer.Character ~= character or not self:Enabled(opts) then return false end
 				local now, goal, p = os.clock(), petal.Position, root.Position
+				if cfg.autofarm.precisionupkeep ~= false and now >= precCheck then
+					precCheck = now + 0.10
+					if gatheringPriorities:PrecisionUpkeep(opts) then return true end
+				end
+				if comboController and comboController:BlocksMove(goal) then break end
 				if opts.avoid and not isPathClear(goal, opts.avoid) then break end
 				local dx, dz = goal.X - p.X, goal.Z - p.Z
 				local squared = dx * dx + dz * dz
@@ -48236,6 +49524,7 @@ end
 				["2652364563"] = true,
 				["2652424740"] = true,
 				["6077288982"] = true,
+				["8173559749"] = true,
 			},
 			duped = { ["2000457501"] = true, ["1104415222"] = true, ["6077288982"] = true },
 			sprout = {
@@ -48308,30 +49597,86 @@ end
 		}
 
 gatheringPriorities.petals = petalCollector
+gatheringPriorities.bloomRange = 25
+gatheringPriorities.bloomFocusCategories = {
+	"Token Links", "Priority Tokens", "Duped Smiley", "Duped Bear",
+	"Duped Tokens", "Puppy Ball", "Coconuts", "Bubbles", "Flames",
+	"Clouds", "Fuzz Bombs", "Tokens", "Leaves",
+}
+gatheringPriorities.bloomSkip = {
+	Blooms = true, Petals = true, Showers = true, ["Precise Targets"] = true, Triangulate = true,
+}
 gatheringPriorities.defaults = {
-	"Petals", "Showers", "Precise Targets", "Duped Smiley", "Duped Bear",
-	"Duped Tokens", "Puppy Ball", "Coconuts", "Combo Coconuts", "Token Links",
-	"Priority Tokens", "Clouds", "Fuzz Bombs", "Bubbles", "Flames", "Triangulate", "Tokens", "Leaves", "Blooms",
+	"Petals", "Blooms", "Showers", "Precise Targets", "Duped Smiley", "Duped Bear",
+	"Duped Tokens", "Puppy Ball", "Coconuts", "Token Links",
+	"Priority Tokens", "Clouds", "Fuzz Bombs", "Bubbles", "Flames", "Triangulate", "Tokens", "Leaves",
 }
 gatheringPriorities.flags = {
 	["Showers"] = "farmshowers", ["Duped Smiley"] = "farmdupedtokens", ["Duped Bear"] = "farmdupedtokens",
 	["Duped Tokens"] = "farmdupedtokens", ["Puppy Ball"] = "farmpuppyball", ["Coconuts"] = "farmcoconuts",
-	["Combo Coconuts"] = "farmcombococonuts", ["Clouds"] = "farmclouds", ["Fuzz Bombs"] = "farmfuzzbombs",
+	["Clouds"] = "farmclouds", ["Fuzz Bombs"] = "farmfuzzbombs",
 	["Flames"] = "farmfires", ["Triangulate"] = "farmtriangulate", ["Leaves"] = "farmleaves",
 }
 gatheringPriorities.catalog = {
 	["Showers"] = {key="showers", kind="Shower"}, ["Duped Smiley"] = {key="dupedsmiley", kind="Duped Smiley"},
 	["Duped Bear"] = {key="dupedbear", kind="Duped Bear"}, ["Duped Tokens"] = {key="dupedtokens", kind="Duped"},
 	["Puppy Ball"] = {key="puppyball", kind="Puppy Ball"}, ["Coconuts"] = {key="coconuts", kind="Coconut"},
-	["Combo Coconuts"] = {key="combococonuts", kind="Combo Coconut"}, ["Token Links"] = {key="tokenlink", kind="Token"},
+	["Token Links"] = {key="tokenlink", kind="Token"},
 	["Priority Tokens"] = {key="tokens", kind="Token"}, ["Tokens"] = {key="tokens", kind="Token"},
 	["Clouds"] = {key="clouds", kind="Cloud", plane=true}, ["Fuzz Bombs"] = {key="fuzzbombs", kind="Fuzz", plane=true},
 	["Bubbles"] = {key="bubbles", kind="Bubble"}, ["Flames"] = {key="flames", kind="Flame"},
 	["Leaves"] = {key="leaves", kind="Leaf"},
 }
-gatheringPriorities.kindCategories = {Petal="Petals", Shower="Showers", Coconut="Coconuts", ["Combo Coconut"]="Combo Coconuts",
+gatheringPriorities.kindCategories = {Petal="Petals", Bloom="Blooms", Shower="Showers", Coconut="Coconuts",
 	["Duped Smiley"]="Duped Smiley", ["Duped Bear"]="Duped Bear", Duped="Duped Tokens", ["Puppy Ball"]="Puppy Ball",
 	Cloud="Clouds", Fuzz="Fuzz Bombs", Bubble="Bubbles", Flame="Flames", Triangulate="Triangulate", Leaf="Leaves", Token="Tokens"}
+
+function gatheringPriorities:BloomTarget(opts)
+	if not opts or opts.loot or opts.mondotokens or opts.ignoreflower or not opts.blooms or not cfg.autofarm.farmblooms or fieldPositionPolicy:SmileyOnly() then
+		return nil
+	end
+	local bloom = bloomController:Select(opts)
+	return bloom and bloom.v or nil
+end
+
+function gatheringPriorities:BloomFocus(opts, stem)
+	local root = getRootPart().Position
+	if self.petals and self.petals:Enabled(opts) then
+		local petal = self.petals:Select(opts, root, stem.Position)
+		if petal then
+			self.last = "Petals"
+			self.bloomFocused = true
+			if self.currentLabel then self.currentLabel.Text = "Current target: Petals (Bloom)" end
+			return "Petal", petal
+		end
+	end
+	local focus = table.clone(opts)
+	focus.origin = stem.Position
+	focus.range = self.bloomRange
+	local order
+	if cfg.prioritization.enabled then
+		self:Rebuild()
+		order = cfg.prioritization.order
+	else
+		order = self.bloomFocusCategories
+	end
+	for _, category in ipairs(order) do
+		if not self.bloomSkip[category] then
+			local catOpts = (category == "Duped Smiley") and opts or focus
+			local kind, object = self:Candidate(category, catOpts, root)
+			if kind then
+				self.last = category
+				self.bloomFocused = true
+				if self.currentLabel then self.currentLabel.Text = "Current target: " .. category .. " (Bloom)" end
+				return kind, object
+			end
+		end
+	end
+	self.last = "Blooms"
+	self.bloomFocused = true
+	if self.currentLabel then self.currentLabel.Text = "Current target: Blooms" end
+	return "Bloom", stem
+end
 
 function gatheringPriorities:Rebuild()
 	local settings = cfg.prioritization
@@ -48350,6 +49695,7 @@ end
 
 function gatheringPriorities:Allowed(position, opts, rootPosition)
 	if not fieldPositionPolicy:StrictAllowed(position) then return false end
+	if comboController:IsRestrictedZone(position) or comboController:PathCrossesRestrictedZone(rootPosition, position) then return false end
 	if opts.area and not fieldPositionPolicy:Allowed(position,opts) then return false end
 	if opts.checkheight and math.abs(position.Y - rootPosition.Y) >= 6 then return false end
 	if opts.range and opts.origin then
@@ -48362,7 +49708,7 @@ function gatheringPriorities:Allowed(position, opts, rootPosition)
 end
 
 function gatheringPriorities:Enabled(category, opts)
-	if fieldPositionPolicy:SmileyOnly() then return category=="Duped Smiley" or category=="Combo Coconuts" end
+	if fieldPositionPolicy:SmileyOnly() then return category=="Duped Smiley" end
 	if opts.mondotokens and category ~= "Tokens" and category ~= "Priority Tokens" and category ~= "Token Links" and category ~= "Duped Tokens" and category ~= "Duped Smiley" and category ~= "Duped Bear" then return false end
 	local farm = cfg.autofarm
 	if category == "Blooms" then return not opts.loot and opts.blooms and farm.farmblooms end
@@ -48389,7 +49735,6 @@ function gatheringPriorities:Enabled(category, opts)
 end
 
 function gatheringPriorities:Candidate(category, opts, rootPosition)
-	if category == "Combo Coconuts" and comboController:Managed() then return end
 	if not self:Enabled(category, opts) then return end
 	if category == "Petals" then
 		local petal = self.petals:Select(opts, rootPosition)
@@ -48421,7 +49766,13 @@ function gatheringPriorities:Candidate(category, opts, rootPosition)
 		if touchedMarks[object] then continue end
 		if descriptor.plane then object = object:FindFirstChild("Plane"); if not object then continue end end
 		local position = object.Position
-		if category == "Duped Smiley" or category == "Duped Bear" then position -= Vector3.new(0, 10, 0) end
+		if category == "Duped Smiley" or category == "Duped Bear" then
+			if math.abs(position.Y - rootPosition.Y) <= 22 then
+				position = Vector3.new(position.X, rootPosition.Y, position.Z)
+			else
+				position -= Vector3.new(0, 10, 0)
+			end
+		end
 		local dx, dz = position.X - rootPosition.X, position.Z - rootPosition.Z
 		local squared = dx * dx + dz * dz
 		if squared >= bestSquared or not self:Allowed(position, opts, rootPosition) then continue end
@@ -48447,7 +49798,7 @@ function gatheringPriorities:Candidate(category, opts, rootPosition)
 			end
 		elseif category == "Duped Smiley" then
 			local start = virtual and object.Start or value
-			if type(start) ~= "number" or os.clock() - start <= cfg.autofarm.smileytime then continue end
+			if type(start) ~= "number" or os.clock() - start < (tonumber(cfg.autofarm.smileytime) or 0) then continue end
 		elseif category == "Duped Tokens" then
 			local start = virtual and object.Start or (type(value) == "table" and value.time)
 			if type(start) ~= "number" or os.clock() - start <= 2 then continue end
@@ -48484,29 +49835,33 @@ end
 
 function gatheringPriorities:ShouldPreempt()
 	local active=self.activeOptions
-	if active and active.rbc and self.activeCategory~="Combo Coconuts" and not comboController.active then
+	if active and active.rbc and not comboController.active then
 		active.avoid=rbcSafety:Hazards(currentField)
 		local point=fieldPositionPolicy:TargetPosition(self.activeWaypoint or self.activeTarget)
 		if point and isPathClear(point,active.avoid,true,true) then return true end
 	end
-	if fieldPositionPolicy:SmileyOnly() and self.activeCategory~="Combo Coconuts" and self.activeCategory~="Duped Smiley" then return true end
+	local targetPoint=fieldPositionPolicy:TargetPosition(self.activeWaypoint or self.activeTarget)
+	if targetPoint and comboController:BlocksMove(targetPoint) then return true end
+	if fieldPositionPolicy:SmileyOnly() and self.activeCategory~="Duped Smiley" then return true end
 	if showerController.active then return true end
-	if self.activeCategory == "Combo Coconuts" then return false end
-	if self.activeCategory ~= "Combo Coconuts" and self:Candidate("Combo Coconuts", self.activeOptions or {}, getRootPart().Position) then return true end
+	if self.smileyActive then return false end
 	if self.precisionActive and active and active.rbc and self:PrecisionReady() and rbcSafety:BuffTarget(active) then return true end
 	if self.precisionActive and cfg.autofarm.precisionupkeep~=false then return false end
+	if self.upkeepToken and self.activeTarget == self.upkeepToken and cfg.autofarm.precisionupkeep~=false then
+		return self:Precise(self:PrecisionOptions(self.activeOptions or {}), true) ~= nil
+	end
+	if bearCombat.active then return false end
+	local now = os.clock()
+	if self.nextPreemptCheck and now < self.nextPreemptCheck then return false end
+	self.nextPreemptCheck = now + 0.08
 	if not self.precisionActive and self.activeCategory~="Precise Targets" and self:PrecisionUpkeep(self.activeOptions or {}) then return true end
-    if bearCombat.active then return false end
-    local now = os.clock()
-    if self.nextPreemptCheck and now < self.nextPreemptCheck then return false end
-    self.nextPreemptCheck = now + 0.08
-    if bearCombat:Pick(self.activeOptions or {}) then return true end
-    if not cfg.prioritization.enabled or not self.activeCategory then return false end
-    return self:Pick(self.activeOptions or {}, self.activeCategory) ~= nil
+	if bearCombat:Pick(self.activeOptions or {}) then return true end
+	if not self.bloomFocused and self.activeOptions and self:BloomTarget(self.activeOptions) then return true end
+	if self.bloomFocused or not cfg.prioritization.enabled or not self.activeCategory then return false end
+	return self:Pick(self.activeOptions or {}, self.activeCategory) ~= nil
 end
 
 function gatheringPriorities:HigherThanPetals(opts)
-	if self:Candidate("Combo Coconuts", opts, getRootPart().Position) then return true end
 	if self:PrecisionUpkeep(opts) then return true end
 	if bearCombat:Pick(opts) then return true end
 	if not cfg.prioritization.enabled then return false end
@@ -48568,6 +49923,7 @@ function gatheringPriorities:BuildMenu(tab)
 	edit.Toggle(true, true)
 	local list = tab.AddFolder("Gathering Order", true)
 	self.currentLabel = list.AddLabel("Current target: " .. (self.last or "waiting"))
+	self.precisionLabel = list.AddLabel("Precision: waiting")
 	self.orderLabels = {}
 	for index, category in ipairs(cfg.prioritization.order) do self.orderLabels[index] = list.AddLabel(tostring(index) .. ". " .. category) end
 	list.AddLabel("Custom off = petals first, then script order")
@@ -48575,10 +49931,159 @@ function gatheringPriorities:BuildMenu(tab)
 end
 
 function gatheringPriorities:PrecisionReady()
-	local precision=buffs.Precision
-	if not precision then return false end
-	local stacks=tonumber(string.match(precision.Text.Text,"%d+")) or 0
-	return stacks>=10 and precision.Percent.Size.Y.Scale>0.65
+	return self:PrecisionMode() == "mark"
+end
+
+function gatheringPriorities:IsCrosshairIgnoredOrDone(part)
+	if not part or (typeof(part) == "Instance" and not part.Parent) then return true end
+	local name = part.BrickColor and part.BrickColor.Name or ""
+	if name == "Flint" then return true end
+	if name == "Red flip/flop" or name == "Alder" then return false end
+	if string.find(string.lower(name), "green", 1, true) or name == "Shamrock" or name == "Mint" or name == "Camo" then
+		return true
+	end
+	local col = part.Color
+	if col and type(col.G) == "number" and type(col.R) == "number" and col.G > col.R + 0.15 and col.G > 0.45 then
+		return true
+	end
+	return false
+end
+
+function gatheringPriorities:HasActivePrecisionTargets()
+	if not cfg or not cfg.autofarm or cfg.autofarm.precisionupkeep == false or not currentField then return false end
+	local mode, marks = "refresh", 0
+	if self.PrecisionMode then
+		mode, marks = self:PrecisionMode()
+	end
+	local markOnly = mode == "mark"
+	local bloomStem, bloomRange = nil, nil
+	if markOnly and marks >= 3 and self.BloomTarget then
+		local bloomOpts = (self.activeOptions and self.activeOptions.blooms ~= nil) and self.activeOptions or { blooms = cfg.autofarm.farmblooms }
+		bloomStem = self:BloomTarget(bloomOpts)
+		bloomRange = bloomStem and self.bloomRange or nil
+	end
+	local nowClock = os.clock()
+	local groupTouched = nil
+	if markOnly then
+		groupTouched = {}
+		for k, pm in pairs(tracked.precise2) do
+			local gid = type(pm) == "table" and (pm.Group or tracked.precisegroup[k])
+			if gid ~= nil and pm.Touched then groupTouched[gid] = true end
+		end
+	end
+	for id, entry in pairs(tracked.precise2) do
+		if type(entry) ~= "table" or (type(entry.ExpiresAt) == "number" and nowClock > entry.ExpiresAt) then
+			tracked.precise2[id] = nil
+			tracked.precisegroup[id] = nil
+		elseif not entry.Touched and not (touchedMarks and touchedMarks[entry]) and entry.Position then
+			local gid = entry.Group or tracked.precisegroup[id]
+			if (not markOnly or entry.Mark or (gid ~= nil and groupTouched[gid]))
+				and (not bloomStem or (bloomStem.Position - entry.Position).Magnitude < bloomRange)
+				and (not getFieldAt or getFieldAt(entry.Position) == currentField)
+				and not (comboController and comboController.BlocksMove and comboController:BlocksMove(entry.Position)) then
+				return true
+			end
+		end
+	end
+	for k in pairs(tracked.precise) do
+		if not self:IsCrosshairIgnoredOrDone(k) and not (touchedMarks and touchedMarks[k]) and k.Position then
+			local isPurple = k.BrickColor and k.BrickColor.Name == "Alder"
+			if (not markOnly or isPurple)
+				and (not bloomStem or (bloomStem.Position - k.Position).Magnitude < bloomRange)
+				and (not getFieldAt or getFieldAt(k.Position) == currentField)
+				and not (comboController and comboController.BlocksMove and comboController:BlocksMove(k.Position)) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function gatheringPriorities:PrecisionState()
+	local precision = buffs.Precision
+	if not precision then return 0, 0 end
+	local stacks = tonumber(string.match(precision.Text.Text, "%d+")) or 0
+	local bar = precision.Percent and precision.Percent.Size and precision.Percent.Size.Y and precision.Percent.Size.Y.Scale or 0
+	return stacks, bar
+end
+
+function gatheringPriorities:PreciseMarkCount()
+	if type(watchStations) == "function" and connections and connections.Get and not connections:Get("stations") then
+		pcall(watchStations, true)
+	end
+	local count = 0
+	for key in pairs(tracked.precisemark) do
+		if typeof(key) == "Instance" then
+			if not key.Parent then
+				tracked.precisemark[key] = nil
+			else
+				local base = key:FindFirstChild("Base") or key:FindFirstChild("Plane")
+				if base and (not currentField or not getFieldAt or getFieldAt(base.Position) == currentField) then
+					count += 1
+				end
+			end
+		else
+			local mark = tracked.marks and tracked.marks[key]
+			if type(mark) == "table" and typeof(mark.Position) == "Vector3" then
+				if not currentField or not getFieldAt or getFieldAt(mark.Position) == currentField then
+					count += 1
+				end
+			elseif not tracked.marks then
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+function gatheringPriorities:PrecisionMode()
+	local stacks, bar = self:PrecisionState()
+	local marks = self:PreciseMarkCount()
+	if stacks < 10 then
+		self.precisionRefreshing = false
+		return "build", marks, stacks, bar
+	end
+	local refreshAt = marks < 3 and 0.55 or 0.70
+	if self.precisionRefreshing then
+		if bar >= 0.90 then
+			self.precisionRefreshing = false
+		end
+	elseif bar <= refreshAt then
+		self.precisionRefreshing = true
+	end
+	return self.precisionRefreshing and "refresh" or "mark", marks, stacks, bar
+end
+
+function gatheringPriorities:FindTargetPracticeToken(opts)
+	if not (tracked and tracked.tokens) then return nil end
+	local rootPos = getRootPart().Position
+	local best, bestSq = nil, math.huge
+	for key, value in pairs(tracked.tokens) do
+		local token = type(key) == "number" and value or key
+		if type(token) ~= "table" and typeof(token) ~= "Instance" then continue end
+		local virtual = type(token) == "table"
+		if not virtual and not token.Parent then continue end
+		if touchedMarks and touchedMarks[token] then continue end
+		local icon = virtual and token.Icon or (token:FindFirstChild("FrontDecal") and token.FrontDecal.Texture)
+		if not icon or not string.find(tostring(icon), "8173559749", 1, true) then continue end
+		local pos = token.Position
+		if not pos then continue end
+		if opts.area and fieldPositionPolicy and fieldPositionPolicy.Allowed and not fieldPositionPolicy:Allowed(pos, opts) then continue end
+		local field = getFieldAt and getFieldAt(pos)
+		if not (opts.ignorefield and field or not opts.ignorefield and field == currentField) then continue end
+		if opts.range and opts.origin then
+			local off = pos - opts.origin
+			if off.X * off.X + off.Z * off.Z >= opts.range * opts.range then continue end
+		end
+		if comboController and comboController.BlocksMove and comboController:BlocksMove(pos) then continue end
+		if opts.avoid and isPathClear and isPathClear(pos, opts.avoid) then continue end
+		local dx, dz = pos.X - rootPos.X, pos.Z - rootPos.Z
+		local sq = dx * dx + dz * dz
+		if sq < bestSq then
+			best, bestSq = token, sq
+		end
+	end
+	return best
 end
 
 function gatheringPriorities:PrecisionOptions(opts)
@@ -48588,17 +50093,38 @@ function gatheringPriorities:PrecisionOptions(opts)
 end
 
 function gatheringPriorities:PrecisionUpkeep(opts)
+	self.upkeepToken = nil
 	local farm=cfg.autofarm
 	local rbcUpkeep=opts.rbc and cfg.rbc.precise
 	if (not rbcUpkeep and (farm.precisionupkeep==false or not farm.enabled or state.activityStatus~=1))
 		or opts.loot or opts.mondotokens then return end
 	if comboController.active or showerController.active or comboController:TravelBlocked() then return end
-	local copy=self:PrecisionOptions(opts)
-	if not self:PrecisionReady() then
-		for target in pairs(tracked.precise)do copy.avoid[target]=nil end
-		for _,target in pairs(tracked.precise2)do copy.avoid[target]=nil end
+	local mode, marks, stacks, bar = self:PrecisionMode()
+	local now = os.clock()
+	if self.precisionLabel and (not self.nextPrecisionUi or now >= self.nextPrecisionUi) then
+		self.nextPrecisionUi = now + 0.25
+		self.precisionLabel.Text = string.format("Precision: %dx %d%% | Marks %d/3 | %s", stacks, math.floor(bar * 100 + 0.5), marks, mode)
 	end
-	return self:Precise(copy,true)
+	local copy=self:PrecisionOptions(opts)
+	if mode ~= "mark" then
+		for target in pairs(tracked.precise)do copy.avoid[target]=nil end
+		for _,target in pairs(tracked.precise2)do copy.avoid[target]=nil; copy.avoid[target.Position]=nil end
+	elseif marks >= 3 and self.BloomTarget then
+		local stem = self:BloomTarget(opts)
+		if stem then
+			copy.origin = stem.Position
+			copy.range = self.bloomRange
+		end
+	end
+	local kind, target = self:Precise(copy, true)
+	if kind then return kind, target end
+	if (mode ~= "mark" or marks < 3) and not opts.rbc then
+		local tpToken = self:FindTargetPracticeToken(copy)
+		if tpToken then
+			self.upkeepToken = tpToken
+			return "Token", tpToken
+		end
+	end
 end
 
 function gatheringPriorities:Precise(opts,upkeep)
@@ -48610,27 +50136,35 @@ function gatheringPriorities:Precise(opts,upkeep)
 				if upkeep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
 					if upkeep then preciseMarkActive=self:PrecisionReady()
-					else preciseMarkActive = autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5 end
+					else preciseMarkActive = autofarm.farmprecisemark and self:PrecisionReady() end
 					preciseMarkCount = 0
 
 					if scorchingStarAura then
-						for k in pairs(tracked.precisemark) do
-							preciseMarkCount += 1
-						end
+						preciseMarkCount = self:PreciseMarkCount()
 
 						if preciseMarkCount < 3 then
 							scorchingStarAura = false
 						end
 					end
 
-					if not state.precise then
+					local nowClock = os.clock()
+					for id, entry in pairs(tracked.precise2) do
+						if type(entry) ~= "table" or (type(entry.ExpiresAt) == "number" and nowClock > entry.ExpiresAt) then
+							tracked.precise2[id] = nil
+							tracked.precisegroup[id] = nil
+						end
+					end
+					local useTracked = state.precise or next(tracked.precise2) ~= nil
+
+					if not useTracked then
 						for k in pairs(tracked.precise) do
 							if opts.area and not fieldPositionPolicy:TrackedAllowed(k,nil,opts) then continue end
+							if comboController and comboController.BlocksMove and comboController:BlocksMove(k.Position) then continue end
 							preciseCount += 1
 							if upkeep and opts.range and opts.origin and (opts.origin-k.Position).Magnitude>=opts.range then continue end
 							name = k.BrickColor.Name
 
-							if not (name == "Flint" or touchedMarks[k]) then
+							if not (gatheringPriorities:IsCrosshairIgnoredOrDone(k) or touchedMarks[k]) then
 								isPurpleMark = name == "Alder"
 								preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
 
@@ -48655,8 +50189,16 @@ function gatheringPriorities:Precise(opts,upkeep)
 							end
 						end
 					else
+						local groupTouched = {}
+						for k, pm in pairs(tracked.precise2) do
+							local gid = pm.Group or tracked.precisegroup[k]
+							if gid ~= nil and pm.Touched then
+								groupTouched[gid] = (groupTouched[gid] or 0) + 1
+							end
+						end
 						for k, preciseMark in pairs(tracked.precise2) do
 							if opts.area and not fieldPositionPolicy:TrackedAllowed(k,preciseMark,opts) then continue end
+							if comboController and comboController.BlocksMove and comboController:BlocksMove(preciseMark.Position) then continue end
 							preciseCount += 1
 							if upkeep and opts.range and opts.origin and (opts.origin-preciseMark.Position).Magnitude>=opts.range then continue end
 
@@ -48664,7 +50206,7 @@ function gatheringPriorities:Precise(opts,upkeep)
 								precise2Kind = standInPrecise and "Precise2Convert" or preciseMark.Mark and preciseMarkActive and not scorchingStarAura and "Precise2Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise2"
 
 								if precise2Kind ~= "Precise2Convert" then
-									ownGroup = tracked.precisegroup[k]
+									ownGroup = preciseMark.Group or tracked.precisegroup[k]
 
 									for k2, groupValue in pairs(tracked.precisegroup) do
 										if ownGroup ~= groupValue then
@@ -48701,7 +50243,12 @@ function gatheringPriorities:Precise(opts,upkeep)
 									if not ((not opts.ignorefield or getFieldAt(preciseMark.Position)) and not (not opts.ignorefield and getFieldAt(preciseMark.Position) == currentField) or (not (upkeep and not opts.rbc and precise2Kind=="Precise2Purple") and not (not opts.avoid or not isPathClear(preciseMark.Position, opts.avoid)))) then
 										precise2Distance = distanceTo(preciseMark.Position, true)
 
-										local rank=upkeep and not preciseMarkActive and preciseMark.Mark and 1 or 0
+										local gid = preciseMark.Group or tracked.precisegroup[k]
+										local inProgress = gid ~= nil and (groupTouched[gid] or 0) > 0
+										local rank = 0
+										if upkeep and not preciseMarkActive then
+											rank = inProgress and -1 or (preciseMark.Mark and 1 or 0)
+										end
 										if not bestPrecise or rank<(bestPrecise.rank or 0) or (rank==(bestPrecise.rank or 0) and precise2Distance < bestPrecise.d) then
 											bestPrecise = { name = precise2Kind, d = precise2Distance, v = preciseMark,rank=rank }
 										end
@@ -48716,28 +50263,48 @@ function gatheringPriorities:Precise(opts,upkeep)
 end
 		local function collectFastSmiley(object,opts)
 			-- Smiley tokens need sustained contact: proximity alone is not collection.
+			opts = opts or {}
+			if fieldPositionPolicy and fieldPositionPolicy.ReleaseIdle then fieldPositionPolicy:ReleaseIdle() end
+			if smoothMovement then smoothMovement.roam = nil end
+			gatheringPriorities.smileyActive = true
 			local deadline=os.clock()+math.min(4,distanceTo(object.Position,true)/math.max(1,getHumanoid().WalkSpeed)+.75)+6
 			local nextMove=0
 			while os.clock()<deadline do
-				if showerController.active or state.stop then return true end
+				if showerController.active or state.stop or comboController.active then
+					gatheringPriorities.smileyActive = false
+					return true
+				end
 				if object.Name==true then
-					if tracked.dupedsmiley[object.ID]~=object then return true end
+					if tracked.dupedsmiley[object.ID]~=object then
+						gatheringPriorities.smileyActive = false
+						return true
+					end
 				elseif not object.Parent then
 					tracked.dupedsmiley[object]=nil
+					gatheringPriorities.smileyActive = false
+					return true
+				end
+				if dupedTokenPolicy and dupedTokenPolicy.Allowed and not dupedTokenPolicy:Allowed(object) then
+					gatheringPriorities.smileyActive = false
 					return true
 				end
 				local humanoid=getHumanoid()
-				if humanoid.Health<=0 then return true end
+				if humanoid.Health<=0 then
+					gatheringPriorities.smileyActive = false
+					return true
+				end
 				local root=getRootPart().Position
 				local point=Vector3.new(object.Position.X,root.Y,object.Position.Z)
-				if opts.avoid and isPathClear(point,opts.avoid) then break end
+				local liveAvoid=opts.rbc and rbcSafety:Hazards(currentField) or opts.avoid
+				if (liveAvoid and isPathClear(point,liveAvoid,false,opts.rbc)) or comboController:BlocksMove(point) then break end
 				if os.clock()>=nextMove then
 					humanoid:MoveTo(point)
-					nextMove=os.clock()+.15
+					nextMove=os.clock()+.10
 				end
 				-- Keep this job owning movement while the server charges/collects it.
 				RunService.Heartbeat:Wait()
 			end
+			gatheringPriorities.smileyActive = false
 			touchedMarks[object]=os.clock()+.4
 			return true
 		end
@@ -48783,7 +50350,7 @@ end
 				local root=getRootPart().Position
 				local point=Vector3.new(object.Position.X,root.Y,object.Position.Z)
 				local liveAvoid=opts.rbc and rbcSafety:Hazards(currentField) or opts.avoid
-				if liveAvoid and isPathClear(point,liveAvoid) then return true end
+				if (liveAvoid and isPathClear(point,liveAvoid)) or comboController:BlocksMove(point) then return true end
 				if os.clock()>=nextMove then getHumanoid():MoveTo(point);nextMove=os.clock()+.1 end
 				RunService.Heartbeat:Wait()
 			end
@@ -48792,18 +50359,15 @@ end
 		end
 
 		pickTarget = function(opts)
+			gatheringPriorities.bloomFocused = false
 			if fieldPositionPolicy:SmileyOnly() then
 				opts.area=fieldPositionPolicy:StrictArea() or opts.area
-				local kind,object=gatheringPriorities:Candidate("Combo Coconuts",opts,getRootPart().Position)
-				if kind then return kind,object end
 				return gatheringPriorities:Candidate("Duped Smiley",opts,getRootPart().Position)
 			end
 			opts.area=fieldPositionPolicy:StrictArea() or opts.area
 			if showerController.active then return "Safeshower" end
 			local urgentKind,urgentTarget=pickRbcPrecision(opts)
 			if urgentTarget then return urgentKind,urgentTarget end
-			local comboKind, comboObject = gatheringPriorities:Candidate("Combo Coconuts", opts, getRootPart().Position)
-			if comboKind then return comboKind, comboObject end
 			if opts.rbc and gatheringPriorities:PrecisionReady() then
 				local buffKind,buffObject=rbcSafety:BuffTarget(opts)
 				if buffKind then gatheringPriorities.last="RBC Buff Upkeep";return buffKind,buffObject end
@@ -48827,6 +50391,16 @@ end
 				end
 				return
 			end
+			if not opts.loot and not opts.mondotokens and (cfg.autofarm.farmdupedtokens or opts.dupedtokensquest) then
+				local smileyKind, smileyObj = gatheringPriorities:Candidate("Duped Smiley", opts, getRootPart().Position)
+				if smileyKind then
+					gatheringPriorities.last = "Duped Smiley"
+					if gatheringPriorities.currentLabel then gatheringPriorities.currentLabel.Text = "Current target: Duped Smiley" end
+					return smileyKind, smileyObj
+				end
+			end
+			local bloomStem = gatheringPriorities:BloomTarget(opts)
+			if bloomStem then return gatheringPriorities:BloomFocus(opts, bloomStem) end
 			if cfg.prioritization.enabled then
 				local kind, object = gatheringPriorities:Pick(opts)
 				if kind then return kind, object end
@@ -48908,7 +50482,7 @@ end
 								buffTimeLeft = nil
 
 								if buffName then
-									buffTile = secureCall(gameApi.BuffTile, buffName)
+									buffTile = gameApi:CachedBuffTile(buffName)
 
 									if buffTile then
 										timerStart = buffTile.TimerStart
@@ -49257,7 +50831,7 @@ end
 					return
 				end
 
-				local comboamount = autofarm.comboamount
+				local comboamount = autofarm.comboamount or 0
 				local comboamount2 = tracked.comboamount
 
 				if not (comboamount == 0 or not comboamount2) then
@@ -49307,7 +50881,7 @@ end
 									buffTimeLeft = nil
 
 									if buffName then
-										buffTile = secureCall(gameApi.BuffTile, buffName)
+										buffTile = gameApi:CachedBuffTile(buffName)
 
 										if buffTile then
 											timerStart = buffTile.TimerStart
@@ -49659,7 +51233,7 @@ end
 
 				for k in pairs(tracked.combococonuts) do
 					if opts.area and not fieldPositionPolicy:TrackedAllowed(k,nil,opts) then continue end
-				if comboController:Managed() then break end
+					if true then break end
 					local comboDistance
 
 					if opts.ignorefield then
@@ -49731,7 +51305,7 @@ end
 								buffTimeLeft = nil
 
 								if buffName then
-									buffTile = secureCall(gameApi.BuffTile, buffName)
+									buffTile = gameApi:CachedBuffTile(buffName)
 
 									if buffTile then
 										timerStart = buffTile.TimerStart
@@ -50120,7 +51694,7 @@ end
 							preciseCount += 1
 							name = k.BrickColor.Name
 
-							if not (name == "Flint" or touchedMarks[k]) then
+							if not (gatheringPriorities:IsCrosshairIgnoredOrDone(k) or touchedMarks[k]) then
 								isPurpleMark = name == "Alder"
 								preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
 
@@ -50146,6 +51720,7 @@ end
 					else
 						for k, preciseMark in pairs(tracked.precise2) do
 							if opts.area and not fieldPositionPolicy:TrackedAllowed(k,preciseMark,opts) then continue end
+							if comboController and comboController.BlocksMove and comboController:BlocksMove(preciseMark.Position) then continue end
 							preciseCount += 1
 
 							if not preciseMark.Touched and not touchedMarks[preciseMark] then
@@ -50213,10 +51788,11 @@ end
 							k = smileyEntry
 						end
 
-						target3 = k.Position - Vector3.new(0, 10, 0)
+						local rp3 = getRootPart().Position
+						target3 = math.abs(k.Position.Y - rp3.Y) <= 22 and Vector3.new(k.Position.X, rp3.Y, k.Position.Z) or (k.Position - Vector3.new(0, 10, 0))
 						now = os.clock()
 						start3 = k.Name == true and k.Start or smileyEntry
-						if not (cfg.autofarm.smileytime < now - start3) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
+						if type(start3) ~= "number" or now - start3 < (tonumber(cfg.autofarm.smileytime) or 0) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
 							continue
 						end
 						return "Duped Smiley", k
@@ -50379,7 +51955,7 @@ end
 								buffTimeLeft = nil
 
 								if buffName then
-									buffTile = secureCall(gameApi.BuffTile, buffName)
+									buffTile = gameApi:CachedBuffTile(buffName)
 
 									if buffTile then
 										timerStart = buffTile.TimerStart
@@ -50774,7 +52350,7 @@ end
 								buffTimeLeft = nil
 
 								if buffName then
-									buffTile = secureCall(gameApi.BuffTile, buffName)
+									buffTile = gameApi:CachedBuffTile(buffName)
 
 									if buffTile then
 										timerStart = buffTile.TimerStart
@@ -51169,7 +52745,7 @@ end
 							buffTimeLeft = nil
 
 							if buffName then
-								buffTile = secureCall(gameApi.BuffTile, buffName)
+								buffTile = gameApi:CachedBuffTile(buffName)
 
 								if buffTile then
 									timerStart = buffTile.TimerStart
@@ -51518,7 +53094,7 @@ end
 				return
 			end
 
-			local comboamount = autofarm.comboamount
+			local comboamount = autofarm.comboamount or 0
 			local comboamount2 = tracked.comboamount
 
 			if comboamount ~= 0 then
@@ -51547,7 +53123,7 @@ end
 									preciseCount += 1
 									name = k.BrickColor.Name
 
-									if not (name == "Flint" or touchedMarks[k]) then
+									if not (gatheringPriorities:IsCrosshairIgnoredOrDone(k) or touchedMarks[k]) then
 										isPurpleMark = name == "Alder"
 										preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
 
@@ -51640,10 +53216,11 @@ end
 									k = smileyEntry
 								end
 
-								target3 = k.Position - Vector3.new(0, 10, 0)
+								local rp3 = getRootPart().Position
+								target3 = math.abs(k.Position.Y - rp3.Y) <= 22 and Vector3.new(k.Position.X, rp3.Y, k.Position.Z) or (k.Position - Vector3.new(0, 10, 0))
 								now = os.clock()
 								start3 = k.Name == true and k.Start or smileyEntry
-								if not (cfg.autofarm.smileytime < now - start3) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
+								if type(start3) ~= "number" or now - start3 < (tonumber(cfg.autofarm.smileytime) or 0) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
 									continue
 								end
 								return "Duped Smiley", k
@@ -51806,7 +53383,7 @@ end
 										buffTimeLeft = nil
 
 										if buffName then
-											buffTile = secureCall(gameApi.BuffTile, buffName)
+											buffTile = gameApi:CachedBuffTile(buffName)
 
 											if buffTile then
 												timerStart = buffTile.TimerStart
@@ -52201,7 +53778,7 @@ end
 										buffTimeLeft = nil
 
 										if buffName then
-											buffTile = secureCall(gameApi.BuffTile, buffName)
+											buffTile = gameApi:CachedBuffTile(buffName)
 
 											if buffTile then
 												timerStart = buffTile.TimerStart
@@ -52596,7 +54173,7 @@ end
 									buffTimeLeft = nil
 
 									if buffName then
-										buffTile = secureCall(gameApi.BuffTile, buffName)
+										buffTile = gameApi:CachedBuffTile(buffName)
 
 										if buffTile then
 											timerStart = buffTile.TimerStart
@@ -52949,7 +54526,7 @@ end
 
 			for k in pairs(tracked.combococonuts) do
 				if opts.area and not fieldPositionPolicy:TrackedAllowed(k,nil,opts) then continue end
-				if comboController:Managed() then break end
+				if true then break end
 				if not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
 					local distance = distanceTo(k.Position, true)
 
@@ -52993,7 +54570,7 @@ end
 						preciseCount += 1
 						name = k.BrickColor.Name
 
-						if not (name == "Flint" or touchedMarks[k]) then
+						if not (gatheringPriorities:IsCrosshairIgnoredOrDone(k) or touchedMarks[k]) then
 							isPurpleMark = name == "Alder"
 							preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
 
@@ -53086,8 +54663,10 @@ end
 						k = smileyEntry
 					end
 
-					target3 = k.Position - Vector3.new(0, 10, 0)
-					if not (cfg.autofarm.smileytime < os.clock() - (k.Name == true and k.Start or smileyEntry)) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
+					local rp3 = getRootPart().Position
+					target3 = math.abs(k.Position.Y - rp3.Y) <= 22 and Vector3.new(k.Position.X, rp3.Y, k.Position.Z) or (k.Position - Vector3.new(0, 10, 0))
+					local start3 = k.Name == true and k.Start or smileyEntry
+					if type(start3) ~= "number" or os.clock() - start3 < (tonumber(cfg.autofarm.smileytime) or 0) or (not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid)) then
 						continue
 					end
 					return "Duped Smiley", k
@@ -53243,7 +54822,7 @@ end
 							buffTimeLeft = nil
 
 							if buffName then
-								buffTile = secureCall(gameApi.BuffTile, buffName)
+								buffTile = gameApi:CachedBuffTile(buffName)
 
 								if buffTile then
 									timerStart = buffTile.TimerStart
@@ -53638,7 +55217,7 @@ end
 							buffTimeLeft = nil
 
 							if buffName then
-								buffTile = secureCall(gameApi.BuffTile, buffName)
+								buffTile = gameApi:CachedBuffTile(buffName)
 
 								if buffTile then
 									timerStart = buffTile.TimerStart
@@ -54033,7 +55612,7 @@ end
 						buffTimeLeft = nil
 
 						if buffName then
-							buffTile = secureCall(gameApi.BuffTile, buffName)
+							buffTile = gameApi:CachedBuffTile(buffName)
 
 							if buffTile then
 								timerStart = buffTile.TimerStart
@@ -54389,7 +55968,8 @@ end
 
 			while true do
 				local options=gatheringPriorities.activeOptions
-				if not (comboSession and (comboController:MobileTeam() or fieldPositionPolicy:SmileyOnly())) and not fieldPositionPolicy:StrictAllowed(object.Position) then return true end
+				if not comboSession and not fieldPositionPolicy:StrictAllowed(object.Position) then return true end
+				if not comboSession and (comboController:IsRestrictedZone(object.Position) or comboController:PathCrossesRestrictedZone(getRootPart().Position, object.Position)) then return true end
 				if not comboSession and options and options.area and not fieldPositionPolicy:Allowed(object.Position,options) then return true end
 				if comboSession then
 					if comboController.session~=comboSession or state.stop or os.clock()>object.ExpiresAt+0.12 then return true end
@@ -54437,6 +56017,7 @@ end
 			local now = os.clock()
 
 			while true do
+				if gatheringPriorities:ShouldPreempt() then return true end
 				if not RunService.Heartbeat:Wait() then
 					return
 				else
@@ -54631,58 +56212,201 @@ end
 			return nodePositions, nodeEdges
 		end
 
-		local function dodgePrecise(preciseMark, options)
-			if not options.avoid then
-				options.avoid = {}
-			end
-
-			local avoid = options.avoid
-
-			for k in pairs(tracked.precise) do
-				if k.BrickColor.Name == "Red flip/flop" then
-					avoid[k] = 10
+		local function physicalCrosshairDoneAt(pos)
+			if not pos or not tracked.precise then return false end
+			for part in pairs(tracked.precise) do
+				if part and part.Parent and part.Position then
+					local dx, dz = part.Position.X - pos.X, part.Position.Z - pos.Z
+					if dx * dx + dz * dz <= 12.25 then
+						local bc = part.BrickColor and part.BrickColor.Name or ""
+						if bc ~= "Flint" and gatheringPriorities:IsCrosshairIgnoredOrDone(part) then
+							return true
+						end
+					end
 				end
 			end
+			return false
+		end
 
+		local function precisionPassedCenter(prevPos, curPos, targetPos, radiusSq)
+			local dx, dz = targetPos.X - curPos.X, targetPos.Z - curPos.Z
+			local curSq = dx * dx + dz * dz
+			if curSq <= radiusSq then return true, math.sqrt(curSq) end
+			if prevPos then
+				local sx, sz = curPos.X - prevPos.X, curPos.Z - prevPos.Z
+				local segLenSq = sx * sx + sz * sz
+				if segLenSq > 1e-6 then
+					local t = math.clamp(((targetPos.X - prevPos.X) * sx + (targetPos.Z - prevPos.Z) * sz) / segLenSq, 0, 1)
+					local cx = prevPos.X + sx * t - targetPos.X
+					local cz = prevPos.Z + sz * t - targetPos.Z
+					if cx * cx + cz * cz <= radiusSq then
+						return true, math.sqrt(curSq)
+					end
+				end
+			end
+			return false, math.sqrt(curSq)
+		end
+
+		local function canStepGoal(goal, options, avoidMap)
+			if comboController and comboController.BlocksMove and comboController:BlocksMove(goal) then return false end
+			if fieldPositionPolicy and fieldPositionPolicy.StrictAllowed and not fieldPositionPolicy:StrictAllowed(goal) then return false end
+			if options.area and fieldPositionPolicy and fieldPositionPolicy.Allowed and not fieldPositionPolicy:Allowed(goal, options) then return false end
+			if getFieldAt and not (options.ignorefield and getFieldAt(goal) or not options.ignorefield and getFieldAt(goal) == currentField) then return false end
+			if avoidMap and isPathClear and isPathClear(goal, avoidMap) then return false end
+			if options.rbc and isPathClear and isPathClear(goal, rbcSafety:Hazards(currentField), true, true) then return false end
+			return true
+		end
+
+		local function sprintThroughPrecisionPoint(targetPos, options, avoidMap, isDoneFn, requireReady, deadline)
+			local prevRoot, passGoal, lastGoal = nil, nil, nil
+			local nextMove, bestDist = 0, math.huge
+			local progressAt = os.clock()
+			while os.clock() < deadline do
+				if state.stop or comboController.active or showerController.active or getHumanoid().Health <= 0 then
+					if smoothMovement then smoothMovement.goal = nil end
+					return "stop"
+				end
+				if options.rbc and gatheringPriorities:ShouldPreempt() then
+					if smoothMovement then smoothMovement.goal = nil end
+					return "preempt"
+				end
+				if requireReady and cfg.autofarm.precisionupkeep ~= false and state.activityStatus == 1 and not gatheringPriorities:PrecisionReady() then
+					if smoothMovement then smoothMovement.goal = nil end
+					return "unready"
+				end
+				if isDoneFn() then
+					return "done"
+				end
+				local root = getRootPart().Position
+				local point = Vector3.new(targetPos.X, root.Y, targetPos.Z)
+				if comboController:BlocksMove(point) or (options.rbc and isPathClear(point, rbcSafety:Hazards(currentField), true, true)) then
+					return "aborted"
+				end
+				local passed, d = precisionPassedCenter(prevRoot, root, point, 3.24)
+				if passed or (bestDist <= 2.4 and d > bestDist + 0.15) then
+					return "passed"
+				end
+				if d < bestDist - 0.15 then
+					bestDist = d
+					progressAt = os.clock()
+				elseif d <= 3.2 and os.clock() - progressAt >= 0.25 then
+					return "stuck"
+				end
+				prevRoot = root
+				if not passGoal and d <= 3.5 and d > 0.25 then
+					local dir = Vector3.new(point.X - root.X, 0, point.Z - root.Z)
+					local cand = point + dir.Unit * 2.5
+					passGoal = canStepGoal(cand, options, avoidMap) and cand or point
+				end
+				local moveGoal = passGoal or point
+				local goalChanged = not lastGoal or (moveGoal - lastGoal).Magnitude > 0.5
+				if goalChanged or os.clock() >= nextMove then
+					getHumanoid():MoveTo(moveGoal)
+					if smoothMovement then smoothMovement.goal = moveGoal end
+					lastGoal = moveGoal
+					nextMove = os.clock() + 0.18
+				end
+				if not RunService.Heartbeat:Wait() then break end
+			end
+			return "timeout"
+		end
+
+		local function runPurpleMarkPass(target, options, isTracked)
+			options = options or {}
+			if fieldPositionPolicy and fieldPositionPolicy.ReleaseIdle then fieldPositionPolicy:ReleaseIdle() end
+			if smoothMovement then smoothMovement.roam = nil end
+			local avoid = options.avoid and table.clone(options.avoid) or {}
+			avoid[target] = nil
+			if target.Position then avoid[target.Position] = nil end
+			if isTracked then
+				for _, pm in pairs(tracked.precise2) do
+					if not pm.Mark and not pm.Touched and not touchedMarks[pm] and pm.Position then
+						avoid[pm.Position] = avoid[pm.Position] or 7
+					end
+				end
+			else
+				for k in pairs(tracked.precise) do
+					if k ~= target and k.BrickColor and k.BrickColor.Name == "Red flip/flop" then
+						avoid[k] = avoid[k] or 7
+					end
+				end
+			end
+			local function isDone()
+				if isTracked then
+					return tracked.precise2[target.ID] ~= target or target.Touched == true
+						or physicalCrosshairDoneAt(target.Position)
+				end
+				return gatheringPriorities:IsCrosshairIgnoredOrDone(target)
+			end
 			state.break1 = nil
-			local nodes, links = buildAvoidGrid(avoid,options.area)
-			local position2 = preciseMark.Position
-			local path = findPath(getRootPart().Position, position2, false, nodes, links)
-			local now = os.clock()
-
+			local position2 = target.Position
+			local straightClear = not isPathClear(position2, avoid)
+				and not (options.rbc and isPathClear(position2, rbcSafety:Hazards(currentField), true, true))
+			local path = straightClear and { { Position = position2 } }
+				or findPath(getRootPart().Position, position2, false, buildAvoidGrid(avoid, options.area))
 			if not path then
 				logger.warn("No path to precise found")
-				touchedMarks[preciseMark] = os.clock() + 3
+				touchedMarks[target] = os.clock() + 0.5
+				if smoothMovement then smoothMovement.goal = nil end
 				return true
 			end
-
-			for _, waypoint in ipairs(path) do
-				if not (not state.break1 and getHumanoid().Health ~= 0) then
-					break
-				end
-				gatheringPriorities.activeWaypoint=waypoint.Position
-				smoothMovement:MoveTo(waypoint.Position)
-
-				while distanceTo(waypoint.Position, true) > 6 do
-					if options.rbc and gatheringPriorities:ShouldPreempt() then return true end
-					if not RunService.Heartbeat:Wait() then
-						break
+			local deadline = os.clock() + 4
+			for i, waypoint in ipairs(path) do
+				if state.break1 or getHumanoid().Health <= 0 then break end
+				if i < #path then
+					gatheringPriorities.activeWaypoint = waypoint.Position
+					local lastWpMove = 0
+					while distanceTo(waypoint.Position, true) > 5 and os.clock() < deadline do
+						if options.rbc and gatheringPriorities:ShouldPreempt() then
+							if smoothMovement then smoothMovement.goal = nil end
+							return true
+						end
+						if state.stop or comboController.active or showerController.active or comboController:BlocksMove(waypoint.Position) then
+							if smoothMovement then smoothMovement.goal = nil end
+							return true
+						end
+						if cfg.autofarm.precisionupkeep ~= false and state.activityStatus == 1 and not gatheringPriorities:PrecisionReady() then
+							touchedMarks[target] = os.clock() + 0.25
+							if smoothMovement then smoothMovement.goal = nil end
+							return true
+						end
+						if isDone() then
+							touchedMarks[target] = os.clock() + 5.5
+							if smoothMovement then smoothMovement.goal = nil end
+							return true
+						end
+						if os.clock() >= lastWpMove then
+							if smoothMovement and smoothMovement.MoveTo then
+								smoothMovement:MoveTo(waypoint.Position)
+							else
+								getHumanoid():MoveTo(waypoint.Position)
+							end
+							lastWpMove = os.clock() + 0.25
+						end
+						if not RunService.Heartbeat:Wait() then break end
 					end
-
-					if cfg.autofarm.precisionupkeep~=false and state.activityStatus==1 and not gatheringPriorities:PrecisionReady() then
-						touchedMarks[preciseMark]=os.clock()+0.25;return true
-					end
-					if not preciseMark.Parent or os.clock() - now > 4 then
-						touchedMarks[preciseMark] = os.clock() + 3
-
+				else
+					local outcome = sprintThroughPrecisionPoint(waypoint.Position, options, avoid, isDone, true, deadline)
+					if outcome == "unready" then
+						touchedMarks[target] = os.clock() + 0.25
+						return true
+					elseif outcome == "done" or outcome == "passed" then
+						if isTracked then target.Touched = true end
+						touchedMarks[target] = os.clock() + 5.5
+						if smoothMovement then smoothMovement.goal = nil end
+						return true
+					elseif outcome == "stop" or outcome == "preempt" then
 						return true
 					end
 				end
 			end
-
-			touchedMarks[preciseMark] = os.clock() + 3
-
+			touchedMarks[target] = os.clock() + (isDone() and 5.5 or 0.5)
+			if smoothMovement then smoothMovement.goal = nil end
 			return true
+		end
+
+		local function dodgePrecise(preciseMark, options)
+			return runPurpleMarkPass(preciseMark, options, false)
 		end
 
 		local function followPrecise(startMark, options)
@@ -54744,57 +56468,7 @@ end
 		end
 
 		local function dodgeMarks(mark, options)
-			if not options.avoid then
-				options.avoid = {}
-			end
-
-			local avoid = options.avoid
-
-			for _, preciseMark in pairs(tracked.precise2) do
-				if not preciseMark.Mark and not preciseMark.Touched and not touchedMarks[preciseMark] then
-					avoid[preciseMark.Position] = 10
-				end
-			end
-
-			state.break1 = nil
-			local nodes, links = buildAvoidGrid(avoid,options.area)
-			local position2 = mark.Position
-			local path = findPath(getRootPart().Position, position2, false, nodes, links)
-			local now = os.clock()
-
-			if not path then
-				logger.warn("No path to precise found")
-				touchedMarks[mark] = os.clock() + 3
-				return true
-			end
-
-			for _, waypoint in ipairs(path) do
-				if not (not state.break1 and getHumanoid().Health ~= 0) then
-					break
-				end
-				gatheringPriorities.activeWaypoint=waypoint.Position
-				smoothMovement:MoveTo(waypoint.Position)
-
-				while distanceTo(waypoint.Position, true) > 6 do
-					if options.rbc and gatheringPriorities:ShouldPreempt() then return true end
-					if not RunService.Heartbeat:Wait() then
-						break
-					end
-
-					if cfg.autofarm.precisionupkeep~=false and state.activityStatus==1 and not gatheringPriorities:PrecisionReady() then
-						touchedMarks[mark]=os.clock()+0.25;return true
-					end
-					if not tracked.precise2[mark.ID] or os.clock() - now > 4 then
-						touchedMarks[mark] = os.clock() + 3
-
-						return true
-					end
-				end
-			end
-
-			touchedMarks[mark] = os.clock() + 3
-
-			return true
+			return runPurpleMarkPass(mark, options, true)
 		end
 
 		local function followMarks(startMark, options)
@@ -54883,10 +56557,12 @@ end
 			local now = os.clock()
 
 			while not (not triangulating or not (os.clock() - now < 3)) do
+				if gatheringPriorities:ShouldPreempt() then return true end
 				if not RunService.Heartbeat:Wait() then
 					break
 				end
 				task.wait(0.2)
+				if gatheringPriorities:ShouldPreempt() then return true end
 				triangulating = nil
 
 				for k in pairs(tracked.triangulate) do
@@ -54935,6 +56611,7 @@ end
 			smoothMovement:MoveTo(token.Position)
 			local deadline = os.clock() + 1 + distanceTo(token.Position, true) / getHumanoid().WalkSpeed
 			local now = os.clock()
+			local nextMove = now + 0.25
 
 			while true do
 				if gatheringPriorities:ShouldPreempt() then return true end
@@ -54942,6 +56619,9 @@ end
 					return
 				elseif not (not (distanceTo(token.Position, true) < 4) and not (deadline < os.clock()) and not (os.clock() - now > 4)) then
 					break
+				elseif os.clock() >= nextMove then
+					nextMove = os.clock() + 0.25
+					smoothMovement:MoveTo(token.Position)
 				end
 			end
 
@@ -54950,9 +56630,130 @@ end
 			return true
 		end
 
+		local function collectPreciseSet(firstTarget, options, isTracked)
+			options = options or {}
+			if fieldPositionPolicy and fieldPositionPolicy.ReleaseIdle then fieldPositionPolicy:ReleaseIdle() end
+			if smoothMovement then smoothMovement.roam = nil end
+			local sweepDeadline = os.clock() + 6.0
+			local activeGroup = isTracked and (firstTarget.Group or tracked.precisegroup[firstTarget.ID]) or nil
+			local sweepAvoid = nil
+			if options.avoid then
+				sweepAvoid = table.clone(options.avoid)
+				for t in pairs(tracked.precise) do sweepAvoid[t] = nil end
+				for _, t in pairs(tracked.precise2) do
+					sweepAvoid[t] = nil
+					if t.Position then sweepAvoid[t.Position] = nil end
+				end
+				if next(sweepAvoid) == nil then sweepAvoid = nil end
+			end
+			local function isDone(target, startColor)
+				if isTracked then
+					return tracked.precise2[target.ID] ~= target or target.Touched == true
+						or (type(target.ExpiresAt) == "number" and os.clock() > target.ExpiresAt)
+						or physicalCrosshairDoneAt(target.Position)
+				end
+				if gatheringPriorities:IsCrosshairIgnoredOrDone(target) then return true end
+				local name = target.BrickColor and target.BrickColor.Name or ""
+				if startColor == "Red flip/flop" and name ~= "Red flip/flop" and name ~= "Alder" then return true end
+				if startColor == "Alder" and name ~= "Alder" then return true end
+				return false
+			end
+			local function pickNext(groupId, completedCount)
+				local mode = gatheringPriorities:PrecisionMode()
+				local best, bestRank, bestDist = nil, math.huge, math.huge
+				if isTracked then
+					local hasSameGroup = false
+					if groupId ~= nil then
+						for id, entry in pairs(tracked.precise2) do
+							local gid = entry.Group or tracked.precisegroup[id]
+							if gid == groupId and not isDone(entry) and not touchedMarks[entry] then
+								hasSameGroup = true
+								break
+							end
+						end
+					end
+					if not hasSameGroup and not options.rbc and mode == "mark" then
+						return nil
+					end
+					for id, entry in pairs(tracked.precise2) do
+						if not isDone(entry) and not touchedMarks[entry] then
+							if fieldPositionPolicy and fieldPositionPolicy.StrictAllowed and not fieldPositionPolicy:StrictAllowed(entry.Position) then continue end
+							if options.area and not fieldPositionPolicy:TrackedAllowed(id, entry, options) then continue end
+							local pos = entry.Position
+							if not pos then continue end
+							if not (options.ignorefield and getFieldAt(pos) or not options.ignorefield and getFieldAt(pos) == currentField) then continue end
+							if comboController and comboController.BlocksMove and comboController:BlocksMove(pos) then continue end
+							if sweepAvoid and isPathClear(pos, sweepAvoid) then continue end
+							local gid = entry.Group or tracked.precisegroup[id]
+							local rank = (groupId ~= nil and gid == groupId) and 0 or (entry.Mark and 2 or 1)
+							local dist = distanceTo(pos, true)
+							if rank < bestRank or (rank == bestRank and dist < bestDist) then
+								best, bestRank, bestDist = entry, rank, dist
+							end
+						end
+					end
+				else
+					if completedCount >= 3 and not options.rbc and mode == "mark" then
+						return nil
+					end
+					for entry in pairs(tracked.precise) do
+						if not isDone(entry) and not touchedMarks[entry] then
+							if fieldPositionPolicy and fieldPositionPolicy.StrictAllowed and not fieldPositionPolicy:StrictAllowed(entry.Position) then continue end
+							if options.area and not fieldPositionPolicy:TrackedAllowed(entry, nil, options) then continue end
+							local pos = entry.Position
+							if not pos then continue end
+							if not (options.ignorefield and getFieldAt(pos) or not options.ignorefield and getFieldAt(pos) == currentField) then continue end
+							if comboController and comboController.BlocksMove and comboController:BlocksMove(pos) then continue end
+							if sweepAvoid and isPathClear(pos, sweepAvoid) then continue end
+							local rank = (entry.BrickColor and entry.BrickColor.Name == "Alder") and 1 or 0
+							local dist = distanceTo(pos, true)
+							if rank < bestRank or (rank == bestRank and dist < bestDist) then
+								best, bestRank, bestDist = entry, rank, dist
+							end
+						end
+					end
+				end
+				return best
+			end
+
+			local current = firstTarget
+			local steps, completedCount = 0, 0
+			while current and steps < 6 and os.clock() < sweepDeadline do
+				steps += 1
+				gatheringPriorities.activeTarget = current
+				local currentGroup = isTracked and (current.Group or tracked.precisegroup[current.ID]) or nil
+				if currentGroup ~= nil then activeGroup = currentGroup end
+				local startColor = (not isTracked and current.BrickColor and current.BrickColor.Name) or nil
+				local targetDeadline = math.min(sweepDeadline, os.clock() + 2.2)
+				local outcome = sprintThroughPrecisionPoint(current.Position, options, sweepAvoid, function()
+					return isDone(current, startColor)
+				end, false, targetDeadline)
+				if outcome == "stop" or outcome == "preempt" then
+					return true
+				end
+				if outcome == "done" or outcome == "passed" then
+					if isTracked then current.Touched = true end
+					completedCount += 1
+					touchedMarks[current] = os.clock() + 5.5
+				else
+					touchedMarks[current] = os.clock() + 0.5
+				end
+				current = pickNext(activeGroup, completedCount)
+			end
+			if smoothMovement then smoothMovement.goal = nil end
+			return true
+		end
+
 		local function collectTargetImpl(options)
 			options.area=fieldPositionPolicy:StrictArea() or options.area
 			local targetKind, targetObject = pickTarget(options)
+			if targetKind and targetKind ~= "Safeshower" and targetKind ~= "Triangulate" then
+				local goal = fieldPositionPolicy:TargetPosition(targetObject)
+				if goal and comboController:BlocksMove(goal) then
+					touchedMarks[targetObject] = os.clock() + 0.5
+					return
+				end
+			end
 			if options.area then
 				local goal=fieldPositionPolicy:TargetPosition(targetObject)
 				if goal and not fieldPositionPolicy:Allowed(goal,options) then return end
@@ -54976,10 +56777,6 @@ end
 				return true
 			end
 
-			if targetKind == "Combo Coconut" then
-				return collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcoconuttween)
-			end
-
 			if targetKind == "Coconut" then
 				return collectObject(targetObject, "coconuts", 10, true, nil, cfg.detected.fastcoconuttween)
 			end
@@ -54994,7 +56791,7 @@ end
 
 			if targetKind == "Precise" then
 				if (options.rbc or options.rbcprecision) and cfg.rbc.precise then return collectRbcPrecision(targetObject,options) end
-				return collectObject(targetObject, "precise", 6)
+				return collectPreciseSet(targetObject, options, false)
 			end
 
 			if targetKind == "Precise2Convert" then
@@ -55007,7 +56804,7 @@ end
 
 			if targetKind == "Precise2" or targetKind == "Precise2All" then
 				if (options.rbc or options.rbcprecision) and cfg.rbc.precise then return collectRbcPrecision(targetObject,options) end
-				return collectObject(targetObject, nil, 6, nil, nil, nil, nil, true)
+				return collectPreciseSet(targetObject, options, true)
 			end
 
 			if targetKind == "Puppy Ball" then
@@ -55015,8 +56812,7 @@ end
 			end
 
 			if targetKind == "Duped Smiley" then
-				if options.rbc then return collectFastSmiley(targetObject,options) end
-				return walkOnto(targetObject, "dupedsmiley")
+				return collectFastSmiley(targetObject, options)
 			end
 
 			if targetKind == "Duped Bear" then
@@ -55062,6 +56858,9 @@ end
 			bearCombat.active = false
 			gatheringPriorities.activeCategory = nil
 			gatheringPriorities.precisionActive = false
+			gatheringPriorities.smileyActive = false
+			gatheringPriorities.upkeepToken = nil
+			gatheringPriorities.bloomFocused = false
 			gatheringPriorities.activeOptions = nil
 			gatheringPriorities.activeTarget = nil
 			gatheringPriorities.activeWaypoint = nil
@@ -55092,6 +56891,7 @@ end
 			if not options.ignoreflower then
 				local makeGoal=function()return randomFieldPosition(options)end
 				local allowed=function(goal)
+					if comboController:BlocksMove(goal) then return false end
 					if options.rbc then options.avoid=rbcSafety:Hazards(currentField) end
 					if options.area and not fieldPositionPolicy:Allowed(goal,options) then return false end
 					if getFieldAt(goal) ~= currentField and not options.ignorefield then return false end
@@ -55182,6 +56982,8 @@ end
 			for i, move in ipairs(pattern) do
 				if getHumanoid().Health == 0 then
 					error("return", 0)
+				elseif cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets() then
+					return
 				elseif i ~= 1 then
 					if i > 4 then
 						walkTo(applyMoves(move), true, 0)
@@ -55213,11 +57015,528 @@ end
 			end
 		end
 
+		do
+			local FLAME_RENDER_STEP_NAME = "AtlasOptimalFlameFace_" .. tostring(localPlayer and localPlayer.UserId or 0)
+			flameController = {
+				meta = setmetatable({}, { __mode = "k" }),
+				gyro = nil,
+				managedHumanoid = nil,
+				savedAutoRotate = nil,
+				renderBound = false,
+				stopDig = false,
+				ownedStopDig = false,
+				facingActive = false,
+				cachedField = nil,
+				cachedFieldPos = nil,
+				cachedFieldTime = 0,
+				currentTarget = nil,
+				lastScanTime = 0,
+				cachedStopDig = false,
+				cachedModeLabel = "idle",
+				observedNormalLife = nil,
+				observedFuelLife = nil,
+				lastFuelCheck = 0,
+				cachedFuelActive = false,
+			}
+
+			local function isFlameShiftLockActive()
+				if cfg and cfg.face and cfg.face.shiftlock then return true end
+				local locked = false
+				pcall(function()
+					if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+						locked = true
+					end
+				end)
+				if not locked and UserInputService and UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
+					locked = true
+				end
+				return locked
+			end
+
+			local function isHumanoidClimbing(hum)
+				if not hum then return false end
+				local ok, st = pcall(function() return hum:GetState() end)
+				return ok and st == Enum.HumanoidStateType.Climbing
+			end
+
+			function flameController:InvalidateTarget()
+				self.currentTarget = nil
+				self.lastScanTime = 0
+			end
+
+			function flameController:ReleaseOwnedStopDig()
+				self.stopDig = false
+				if self.ownedStopDig and state then
+					self.ownedStopDig = false
+					state.stopdig = nil
+				end
+			end
+
+			function flameController:IsFlameFuelActive(now)
+				if buffs and buffs["Flame Fuel"] then
+					return true
+				end
+				local currentClock = now or os.clock()
+				if currentClock - (self.lastFuelCheck or 0) < 1.0 then
+					return self.cachedFuelActive == true
+				end
+				self.lastFuelCheck = currentClock
+				local active = false
+				if gameApi and gameApi.BuffTile and secureCall then
+					local ok, tile
+					if gameApi.CachedBuffTile then
+						ok, tile = pcall(gameApi.CachedBuffTile, gameApi, "Flame Fuel")
+					else
+						ok, tile = pcall(secureCall, gameApi.BuffTile, "Flame Fuel")
+					end
+					if ok and type(tile) == "table" and ((type(tile.TimerStart) == "number" and type(tile.TimerDur) == "number" and (tile.TimerStart + tile.TimerDur) > os.time()) or tile.Percent or tile.Stack) then
+						active = true
+					end
+				end
+				self.cachedFuelActive = active
+				return active
+			end
+
+			local MIN_FLAME_DIST = 1.5
+			local MAX_FLAME_DIST = 30
+			local MIN_FLAME_SIZE = 1.34
+			local REFRESH_LEAD_TIME = 1.5
+
+			function flameController:GetEffectiveRefreshAge(now)
+				local fuelOn = self:IsFlameFuelActive(now)
+				return fuelOn and 5.4 or 3.5, fuelOn
+			end
+
+			function flameController:ObserveAdded(child, now, existing)
+				if not child then return end
+				local rec = self.meta[child]
+				if not rec then
+					self.meta[child] = {
+						spawnTime = (not existing) and (now or os.clock()) or false,
+						fuelAtSpawn = self:IsFlameFuelActive(now),
+						wasDark = false,
+						lastSize = nil,
+					}
+				end
+			end
+
+			function flameController:ObserveRemoved(child)
+				local rec = self.meta[child]
+				if rec and not rec.wasDark and type(rec.spawnTime) == "number" then
+					local life = os.clock() - rec.spawnTime
+					if life >= 3.0 and life <= 11.0 then
+						if rec.fuelAtSpawn then
+							self.observedFuelLife = self.observedFuelLife and (self.observedFuelLife * 0.7 + life * 0.3) or life
+						else
+							self.observedNormalLife = self.observedNormalLife and (self.observedNormalLife * 0.7 + life * 0.3) or life
+						end
+					end
+				end
+				if self.currentTarget and self.currentTarget.obj == child then
+					self:InvalidateTarget()
+				end
+				self.meta[child] = nil
+			end
+
+			function flameController:GetCachedField(rootPos, now)
+				if self.cachedField and self.cachedField.Parent and self.cachedFieldPos and (now - self.cachedFieldTime) < 0.1 then
+					local dx = rootPos.X - self.cachedFieldPos.X
+					local dy = rootPos.Y - self.cachedFieldPos.Y
+					local dz = rootPos.Z - self.cachedFieldPos.Z
+					if dx * dx + dy * dy + dz * dz < 9 then
+						return self.cachedField
+					end
+				end
+				local field = getFieldAt(rootPos)
+				self.cachedField = field
+				self.cachedFieldPos = rootPos
+				self.cachedFieldTime = now
+				return field
+			end
+
+			function flameController:SuppressAutoRotate(hum)
+				if not hum then return end
+				if self.managedHumanoid and self.managedHumanoid ~= hum then
+					self:RestoreAutoRotate()
+				end
+				if self.managedHumanoid ~= hum then
+					local okRead, orig = pcall(function() return hum.AutoRotate end)
+					self.savedAutoRotate = (okRead and type(orig) == "boolean") and orig or true
+					self.managedHumanoid = hum
+				end
+				pcall(function() hum.AutoRotate = false end)
+			end
+
+			function flameController:RestoreAutoRotate()
+				local hum = self.managedHumanoid
+				local saved = self.savedAutoRotate
+				self.managedHumanoid = nil
+				self.savedAutoRotate = nil
+				if hum and hum.Parent and saved ~= nil then
+					pcall(function() hum.AutoRotate = saved end)
+				end
+			end
+
+			function flameController:EnsureGyro(rootPart)
+				if self.gyro and self.gyro.Parent ~= rootPart then
+					pcall(function() self.gyro:Destroy() end)
+					self.gyro = nil
+				end
+				if not self.gyro and rootPart then
+					local okGyro, created = pcall(function()
+						local g = Instance.new("BodyGyro")
+						g.Name = "AtlasFlameGyro"
+						g.P = 20000
+						g.D = 400
+						g.MaxTorque = Vector3.new(0, 0, 0)
+						g.Parent = rootPart
+						return g
+					end)
+					if okGyro then
+						self.gyro = created
+					end
+				end
+				return self.gyro
+			end
+
+			function flameController:ZeroTorque()
+				self.facingActive = false
+				self:RestoreAutoRotate()
+				if self.gyro then
+					pcall(function() self.gyro.MaxTorque = Vector3.new(0, 0, 0) end)
+				end
+			end
+
+			function flameController:ReleaseGyro()
+				self.facingActive = false
+				self:RestoreAutoRotate()
+				if self.gyro then
+					pcall(function()
+						self.gyro.MaxTorque = Vector3.new(0, 0, 0)
+						self.gyro:Destroy()
+					end)
+					self.gyro = nil
+				end
+			end
+
+			function flameController:UnbindRenderStep()
+				connections:Cancel("optimalFlameFace")
+				if self.renderBound and RunService and RunService.UnbindFromRenderStep then
+					pcall(function() RunService:UnbindFromRenderStep(FLAME_RENDER_STEP_NAME) end)
+					self.renderBound = false
+				end
+			end
+
+			function flameController:InspectFlame(key, value, now, estTotalLife)
+				local isVirtual = type(value) == "table"
+				local flameObj = isVirtual and value or key
+				if not flameObj then return nil end
+				if isVirtual then
+					if flameObj.Dark or type(flameObj.Size) ~= "number" or flameObj.Size <= MIN_FLAME_SIZE then return nil end
+					if type(flameObj.ExpiresAt) == "number" and now >= flameObj.ExpiresAt then return nil end
+					local pos = flameObj.Position
+					if typeof(pos) ~= "Vector3" then return nil end
+					local record = self.meta[flameObj]
+					if not record then
+						record = {}
+						self.meta[flameObj] = record
+					end
+					if not record.fieldPos or math.abs(pos.X - record.fieldPos.X) > 2 or math.abs(pos.Z - record.fieldPos.Z) > 2 or (record.field and not record.field.Parent) then
+						record.field = getFieldAt(pos)
+						record.fieldPos = pos
+					end
+					local totalSpan = estTotalLife or 5.0
+					local age, rem
+					if type(flameObj.SpawnTime) == "number" then
+						age = math.max(0, now - flameObj.SpawnTime)
+					elseif type(flameObj.ExpiresAt) == "number" then
+						age = math.max(0, totalSpan - math.max(0, flameObj.ExpiresAt - now))
+					else
+						age = math.max(0, totalSpan - math.max(0, tonumber(flameObj.T) or totalSpan))
+					end
+					if type(flameObj.ExpiresAt) == "number" then
+						rem = math.max(0, flameObj.ExpiresAt - now)
+					else
+						rem = math.max(0, totalSpan - age)
+					end
+					return pos, age, record.field, flameObj, rem
+				end
+
+				if typeof(flameObj) == "Instance" and not flameObj.Parent then
+					return nil
+				end
+				local okPos, pos = pcall(function() return flameObj.Position end)
+				if not okPos or typeof(pos) ~= "Vector3" then return nil end
+				local record = self.meta[flameObj]
+				if not record then
+					record = {
+						spawnTime = type(value) == "number" and value or false,
+						fuelAtSpawn = self:IsFlameFuelActive(now),
+						wasDark = false,
+					}
+					self.meta[flameObj] = record
+				elseif record.spawnTime == nil and type(value) == "number" then
+					record.spawnTime = value
+				end
+				local pf = record.pf
+				if not (pf and pf.Parent) then
+					pf = flameObj.FindFirstChild and flameObj:FindFirstChild("PF") or nil
+					record.pf = pf
+				end
+				if not pf then return nil end
+				local okRead, sizeVal, isDark = pcall(function()
+					local s = pf.Size.Keypoints[1].Value
+					local g = pf.Color.Keypoints[1].Value.G
+					return s, (g <= 0.2)
+				end)
+				if not okRead or type(sizeVal) ~= "number" then
+					return nil
+				end
+				if isDark then
+					record.wasDark = true
+					record.lastSize = sizeVal
+					return nil
+				end
+				if sizeVal <= MIN_FLAME_SIZE then
+					record.lastSize = sizeVal
+					return nil
+				end
+
+				local totalSpan = record.fuelAtSpawn and (self.observedFuelLife or 7.0) or (self.observedNormalLife or estTotalLife or 5.0)
+				local pfRem = (sizeVal < 1.74) and math.max(0, 1 + (sizeVal - 1.4) / 0.07) or nil
+				local estRem = pfRem or totalSpan
+				if record.wasDark
+					or (record.lastSize and sizeVal > record.lastSize + 0.03)
+					or (pfRem and type(record.spawnTime) == "number" and (now - record.spawnTime) + pfRem > totalSpan + 1.5) then
+					record.wasDark = false
+					record.fuelAtSpawn = self:IsFlameFuelActive(now)
+					totalSpan = record.fuelAtSpawn and (self.observedFuelLife or 7.0) or (self.observedNormalLife or estTotalLife or 5.0)
+					estRem = pfRem or totalSpan
+					record.spawnTime = now - math.max(0, totalSpan - estRem)
+					if tracked and tracked.flames and type(tracked.flames[flameObj]) == "number" then
+						tracked.flames[flameObj] = record.spawnTime
+					end
+				end
+				record.lastSize = sizeVal
+
+				if not record.fieldPos or math.abs(pos.X - record.fieldPos.X) > 2 or math.abs(pos.Z - record.fieldPos.Z) > 2 or (record.field and not record.field.Parent) then
+					record.field = getFieldAt(pos)
+					record.fieldPos = pos
+				end
+				local age
+				if type(record.spawnTime) == "number" then
+					age = math.max(0, now - record.spawnTime)
+				else
+					age = math.max(0, totalSpan - estRem)
+				end
+				local spanRem = math.max(0, totalSpan - age)
+				local rem = pfRem and math.min(spanRem, pfRem) or spanRem
+				return pos, age, record.field, flameObj, rem
+			end
+
+			function flameController:SelectTarget(rootPos, field, now)
+				if not rootPos or not field or not tracked or not tracked.flames then
+					return nil, false, "idle"
+				end
+				local refreshAge, fuelOn = self:GetEffectiveRefreshAge(now)
+				local estTotalLife = fuelOn and (self.observedFuelLife or 7.0) or (self.observedNormalLife or 5.0)
+				local bestReady = nil
+				local stale = nil
+
+				for key, value in pairs(tracked.flames) do
+					if type(value) ~= "table" and typeof(key) == "Instance" and not key.Parent then
+						stale = stale or {}
+						stale[#stale + 1] = key
+					else
+						local pos, age, flameField, flameObj, rem = self:InspectFlame(key, value, now, estTotalLife)
+						if pos and flameField == field then
+							local dx = pos.X - rootPos.X
+							local dz = pos.Z - rootPos.Z
+							local dist = math.sqrt(dx * dx + dz * dz)
+							if dist > MIN_FLAME_DIST and dist < MAX_FLAME_DIST then
+								local effectiveRem = rem or math.max(0, estTotalLife - age)
+								if age >= refreshAge or effectiveRem <= REFRESH_LEAD_TIME then
+									if not bestReady
+										or effectiveRem < bestReady.rem - 0.15
+										or (math.abs(effectiveRem - bestReady.rem) <= 0.15
+											and (age > bestReady.age + 0.15
+												or (math.abs(age - bestReady.age) <= 0.15 and dist < bestReady.dist))) then
+										bestReady = { key = key, obj = flameObj, pos = pos, age = age, rem = effectiveRem, dist = dist }
+									end
+								end
+							end
+						end
+					end
+				end
+
+				if stale then
+					for _, k in ipairs(stale) do
+						self.meta[k] = nil
+						tracked.flames[k] = nil
+					end
+				end
+
+				if bestReady then
+					return bestReady, false, "refresh"
+				end
+				return nil, false, "idle"
+			end
+
+			function flameController:Step(now)
+				if not cfg or not cfg.face or not cfg.face.optimalflames then
+					self:ReleaseGyro()
+					self:InvalidateTarget()
+					self:ReleaseOwnedStopDig()
+					return
+				end
+				if not cfg.autofarm or not cfg.autofarm.enabled or not state or state.stop or state.stopface
+					or state.activityStatus == 2
+					or (comboController and comboController.active)
+					or (showerController and showerController.active)
+					or (mondoHop and mondoHop.active) then
+					self:ZeroTorque()
+					self:InvalidateTarget()
+					self:ReleaseOwnedStopDig()
+					return
+				end
+
+				local char = localPlayer and localPlayer.Character
+				local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if not rootPart or not hum or (typeof(hum) == "Instance" and not hum.Parent) or hum.Health <= 0 then
+					self:ZeroTorque()
+					self:InvalidateTarget()
+					self:ReleaseOwnedStopDig()
+					return
+				end
+
+				local currentClock = now or os.clock()
+				local okRoot, rootPos = pcall(function() return rootPart.Position end)
+				if not okRoot or typeof(rootPos) ~= "Vector3" then
+					self:ZeroTorque()
+					self:InvalidateTarget()
+					self:ReleaseOwnedStopDig()
+					return
+				end
+				local field = self:GetCachedField(rootPos, currentClock)
+				if not field then
+					self:ZeroTorque()
+					self:InvalidateTarget()
+					self:ReleaseOwnedStopDig()
+					return
+				end
+
+				local targetEntry = self.currentTarget
+				local stopDig = self.cachedStopDig
+				local modeLabel = self.cachedModeLabel
+				local useCached = false
+				local refreshAge, fuelOn = self:GetEffectiveRefreshAge(currentClock)
+				local estTotalLife = fuelOn and (self.observedFuelLife or 7.0) or (self.observedNormalLife or 5.0)
+
+				if targetEntry and targetEntry.key and tracked.flames[targetEntry.key] ~= nil and (currentClock - self.lastScanTime) < 0.05 then
+					local pos, age, flameField, _, rem = self:InspectFlame(targetEntry.key, tracked.flames[targetEntry.key], currentClock, estTotalLife)
+					if pos and flameField == field then
+						local dx = pos.X - rootPos.X
+						local dz = pos.Z - rootPos.Z
+						local dist = math.sqrt(dx * dx + dz * dz)
+						local effectiveRem = rem or math.max(0, estTotalLife - age)
+						if dist > MIN_FLAME_DIST and dist < MAX_FLAME_DIST and (age >= refreshAge or effectiveRem <= REFRESH_LEAD_TIME) then
+							targetEntry.pos = pos
+							targetEntry.age = age
+							targetEntry.rem = effectiveRem
+							targetEntry.dist = dist
+							useCached = true
+						end
+					end
+				end
+
+				if not useCached then
+					targetEntry, stopDig, modeLabel = self:SelectTarget(rootPos, field, currentClock)
+					self.currentTarget = targetEntry
+					self.cachedStopDig = false
+					self.cachedModeLabel = modeLabel
+					self.lastScanTime = currentClock
+				end
+
+				self:ReleaseOwnedStopDig()
+
+				if not targetEntry or not targetEntry.pos then
+					self:ZeroTorque()
+					return
+				end
+
+				local flatTarget = Vector3.new(targetEntry.pos.X, rootPos.Y, targetEntry.pos.Z)
+				local flatDx = flatTarget.X - rootPos.X
+				local flatDz = flatTarget.Z - rootPos.Z
+				if flatDx * flatDx + flatDz * flatDz < 0.0025 then
+					self:ZeroTorque()
+					return
+				end
+
+				local gyro = self:EnsureGyro(rootPart)
+				if not gyro then
+					self.facingActive = false
+					self:RestoreAutoRotate()
+					return
+				end
+
+				local lookCf = CFrame.new(rootPos, flatTarget)
+				self.facingActive = true
+				self:SuppressAutoRotate(hum)
+				pcall(function()
+					gyro.MaxTorque = Vector3.new(0, math.huge, 0)
+					gyro.CFrame = lookCf
+				end)
+				if isFlameShiftLockActive() and not isHumanoidClimbing(hum) then
+					pcall(function() rootPart.CFrame = lookCf end)
+				end
+			end
+
+			function flameController:SetEnabled(enabled)
+				self:UnbindRenderStep()
+				self:InvalidateTarget()
+				if not enabled then
+					self:ReleaseOwnedStopDig()
+					self:ReleaseGyro()
+					return
+				end
+				self:Step(os.clock())
+				if RunService and RunService.BindToRenderStep then
+					local okPrio, camPrio = pcall(function() return Enum.RenderPriority.Camera.Value end)
+					local priority = (okPrio and type(camPrio) == "number") and (camPrio + 1) or 201
+					local okBind = pcall(function()
+						RunService:BindToRenderStep(FLAME_RENDER_STEP_NAME, priority, function()
+							self:Step(os.clock())
+						end)
+					end)
+					if okBind then
+						self.renderBound = true
+						return
+					end
+				end
+				local sig = RunService and (RunService.RenderStepped or RunService.Heartbeat)
+				if sig then
+					connections:Add("optimalFlameFace", sig:Connect(function()
+						self:Step(os.clock())
+					end))
+				end
+			end
+
+			function flameController:Shutdown()
+				self:UnbindRenderStep()
+				self:InvalidateTarget()
+				self:ReleaseOwnedStopDig()
+				self:ReleaseGyro()
+				table.clear(self.meta)
+				self.cachedField = nil
+				self.cachedFieldPos = nil
+			end
+		end
+
 		setFacing = function(enabled)
 			if not enabled or threads:Get("face") then
-				if not enabled and not cfg.face.balloons and not cfg.face.gballoons and not cfg.face.bubbles and not cfg.face.gbubbles and not cfg.face.blooms and not cfg.face.center and not cfg.face.fires then
+				if not enabled and not cfg.face.balloons and not cfg.face.gballoons and not cfg.face.bubbles and not cfg.face.gbubbles and not cfg.face.blooms and not cfg.face.center then
 					threads:Cancel("face")
-					state.stopdig = nil
 
 					if not state.questgyro and state.gyro then
 						state.gyro:Destroy()
@@ -55231,8 +57550,10 @@ end
 							if not state.questgyro and state.gyro then
 								state.gyro:Destroy()
 								state.gyro = nil
-							else
-								state.stopdig = nil
+							end
+						elseif flameController and flameController.facingActive then
+							if not state.questgyro and state.gyro then
+								state.gyro.MaxTorque = Vector3.new(0, 0, 0)
 							end
 						else
 							local faceTarget = nil
@@ -55302,68 +57623,6 @@ end
 								if cfg.face.blooms then
 									local bloom = bloomController:Select({})
 									if bloom and bloom.d > 2 then faceTarget = bloom end
-								end
-
-								if not cfg.face.fires or not cfg.face.refresh then
-									if cfg.face.fires then
-										for k, flame in pairs(tracked.flames) do
-											local flameIsObject = type(flame) ~= "number"
-
-											if flameIsObject then
-												k = flame
-											end
-
-											if (not flameIsObject and not (not k:FindFirstChild("PF") or not (not not (k.PF.Size.Keypoints[1].Value > 1.4) and k.PF.Color.Keypoints[1].Value.G > 0.2)) or not (not flameIsObject or not (not not (k.Size > 1.4) and not k.Dark))) and getFieldAt(k.Position) == field then
-												local distance = distanceTo(k.Position, true)
-
-												if distance > 4 and (not faceTarget or distance < faceTarget.d) then
-													faceTarget = { d = distance, v = k }
-												end
-											end
-										end
-									end
-								else
-									local stopdig = nil
-
-									for k, flame in pairs(tracked.flames) do
-										local flameIsObject = type(flame) ~= "number"
-
-										if flameIsObject then
-											k = flame
-										end
-
-										if not (not flameIsObject and not (not k:FindFirstChild("PF") or not (not not (k.PF.Size.Keypoints[1].Value > 1.4) and k.PF.Color.Keypoints[1].Value.G > 0.2))) then
-											if not flameIsObject then
-												continue
-											end
-
-											if not (not not (k.Size > 1.4) and not k.Dark) then
-												continue
-											end
-										end
-
-										if getFieldAt(k.Position) == field then
-											local distance = distanceTo(k.Position, true)
-
-											if not ((not flameIsObject or not (not not (k.T > 3) and distance < 30)) and not (not flameIsObject and not (not (os.clock() - flame < 3) or not (distance < 30)))) then
-												stopdig = true
-											end
-
-											if (not flameIsObject or not (k.T < 3) or not (not not (distance > 4) and distance < 30)) and not (not flameIsObject and not not (os.clock() - flame > 3) and not not (distance > 4) and distance < 30) or not (not faceTarget or not faceTarget.flame or distance < faceTarget.d) then
-												if distance > 4 and (not faceTarget or not faceTarget.flame and distance < faceTarget.d) then
-													faceTarget = { d = distance, v = k }
-												end
-											else
-												faceTarget = { flame = true, d = distance, v = k }
-											end
-										end
-									end
-
-									if not faceTarget or not faceTarget.flame then
-										state.stopdig = stopdig
-									else
-										state.stopdig = nil
-									end
 								end
 
 								if not faceTarget and not (not cfg.face.center or not (distanceTo(position, true) > 6)) then
@@ -59373,7 +61632,9 @@ end
 					end
 
 					local ok, result = pcall(function()
-						if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+						if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 							local v126 = nil
 
 							if firefly then
@@ -59956,7 +62217,9 @@ farmPuffshroom = function(v119)
 			error("return", 0)
 		end
 
-		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+		if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 			logger.log(puffRarity, "Puffshroom (lvl:", puffLevel .. "): Found in", field.Name)
 			reportStatus(3)
 			fieldPositionPolicy:ReleaseIdle()
@@ -60171,7 +62434,9 @@ local function destroyTotems()
 						break
 					end
 
-					if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+					if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 						goToField()
 
 						if cfg.combat.avoidmobs then
@@ -60902,7 +63167,9 @@ do
 					break
 				end
 
-				if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+				if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 					local newSprout, newSproutType = findSprout()
 
 					if not (not newSprout or not (newSprout ~= sprout and not ((newSproutType ~= "Rare" or sproutType ~= "Basic") and (newSproutType ~= "Moon" or not (sproutType == "Basic" or sproutType == "Rare")) and (newSproutType ~= "Epic" or not (sproutType == "Basic" or sproutType == "Rare" or sproutType == "Moon"))))) then
@@ -65920,7 +68187,9 @@ end
 						end
 
 						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask) then
-							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+							if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 								if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
 									local ok4 = not toyUse.time["Sticker Stacker"]
 
@@ -66282,7 +68551,9 @@ end
 							break
 						end
 
-						if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+						if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 							reportStatus(1, "Rose Field")
 							goToField()
 
@@ -67621,7 +69892,9 @@ end
 			end
 		end
 
-		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+		if (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon)
+			or (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets())
+			or not shouldConvert(true) then
 			reportStatus(1)
 
 			if not (not cfg.combat.snail or not (state.bees >= 15)) then
@@ -67880,53 +70153,6 @@ end
 				end
 			end
 
-			if not (not autofarm.farmcombococonuts or not autofarm.combofield) then
-				for k in pairs(tracked.combococonuts) do
-				if comboController:Managed() then break end
-					if (k.Name == true and k.Points or tonumber(string.match(k.GuiAttach.Gui.TextLabel.Text, "%d+")) or 0) > 0 then
-						state.combococonut = os.clock()
-						break
-					end
-				end
-
-				local ok2 = not state.combococonut
-
-				if not ok2 then
-					local combococonut = state.combococonut
-					ok2 = not (os.clock() - combococonut > 5)
-				end
-
-				if ok2 then
-					if state.combococonut then
-						if not state.combofield then
-							local v136 = nil
-
-							for k in pairs(availableFields) do
-								if k ~= currentFieldName then
-									local distance = distanceTo(workspace.FlowerZones[k].Position, true)
-
-									if not v136 or distance < v136.d then
-										v136 = { d = distance, v = k }
-									end
-								end
-							end
-
-							if v136 then
-								state.combofield = v136.v
-							end
-						end
-
-						if state.combofield then
-							options.loot = true
-							options.combo = true
-							setField(state.combofield)
-						end
-					end
-				else
-					state.combofield = nil
-				end
-			end
-
 			if currentFieldName == "Stump Field" then
 				killStumpSnail(true)
 			end
@@ -68001,7 +70227,11 @@ end
 						farmStep(options)
 					end
 				else
-					walkPattern()
+					if cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:PrecisionUpkeep(options) then
+						farmStep(options)
+					else
+						walkPattern()
+					end
 				end
 			else
 				local v136 = { [tracked.mondo.HumanoidRootPart.Position] = 40 }
@@ -68012,7 +70242,7 @@ end
 
 				farmStep({ avoid = v136, skipoverlap = true })
 			end
-		elseif shouldConvert() then
+		elseif shouldConvert() and not (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets()) then
 			convertHoney()
 		end
 	end
@@ -68036,22 +70266,14 @@ end
 						farmPuffshroom()
 					end
 
-					local followingTeam=comboController:FollowingMain()
-					if cfg.rbc.enabled and not followingTeam and not (cfg.autofarm.enabled and cfg.autofarm.idlefieldloop and cfg.autofarm.stumpsmileyonly) then
+					if cfg.rbc.enabled and not (cfg.autofarm.enabled and cfg.autofarm.idlefieldloop and cfg.autofarm.stumpsmileyonly) then
 						rbcAmuletCheck()
 					end
 
 					closePopups()
-					if cfg.autofarm.enabled and (followingTeam or cfg.autofarm.idlefieldloop and cfg.autofarm.stumpsmileyonly) then
-						-- Mobile spawning alts farm the main field instead of starting independent tasks.
+					if cfg.autofarm.enabled and cfg.autofarm.idlefieldloop and cfg.autofarm.stumpsmileyonly then
 						if comboController.active or comboController.comboPriority then return end
-						local teamField=followingTeam and comboController:MainField()
-						if followingTeam and not teamField then
-							fieldPositionPolicy:ReleaseIdle();fieldPositionPolicy:RemoveGuards()
-							reportStatus(1,"Waiting for main to settle in a field")
-							return
-						end
-						local fieldName=teamField and teamField.Name or cfg.autofarm.field1
+						local fieldName=cfg.autofarm.field1
 						setField(fieldName)
 						reportStatus(1,fieldName)
 						goToField()
@@ -68062,7 +70284,9 @@ end
 						end
 						farmStep(options)
 					else
-						v127()
+						if not (cfg.autofarm.precisionupkeep ~= false and gatheringPriorities:HasActivePrecisionTargets()) then
+							v127()
+						end
 						v134()
 					end
 				end)
@@ -68281,16 +70505,29 @@ local function lightType(o)
  return o:FindFirstChildOfClass("CylinderMesh")~=nil and math.abs(z.X-8)<0.15 and math.abs(z.Y-0.4)<0.1 and math.abs(z.Z-8)<0.15
   and math.abs(c.R*255-50)<=2 and math.abs(c.G*255-255)<=2 and math.abs(c.B*255-50)<=2
 end
-local function popupOwner(o)
+local function popupCharacterOwner(o)
  local b=o:FindFirstAncestorWhichIsA("BillboardGui")
- if not b or not b.Enabled then return nil end
- local a=b.Adornee or b.Parent;if not a then return nil end
+ if not b then return nil, nil end
+ local a=b.Adornee or b.Parent;if not a then return nil, b end
  for _,p in ipairs(Players:GetPlayers()) do
-  if p.Character and (a==p.Character or a:IsDescendantOf(p.Character) or b:IsDescendantOf(p.Character)) then return p end
+  if p.Character and (a==p.Character or a:IsDescendantOf(p.Character) or b:IsDescendantOf(p.Character)) then return p, b end
  end
+ return nil, b
+end
+local function popupOwner(o)
+ local p, b = popupCharacterOwner(o)
+ if not p or not b or not b.Enabled then return nil end
+ return p
+end
+local function releaseImage(o)
+ local state=images[o];if not state then return end
+ images[o]=nil
+ for c in pairs(state.connections) do c:Disconnect();connections[c]=nil end
+ table.clear(state.connections)
 end
 local function observeImage(o,initial)
- if images[o] or not (o:IsA("ImageLabel") or o:IsA("ImageButton")) or not o:FindFirstAncestorWhichIsA("BillboardGui") then return end
+ if images[o] or not (o:IsA("ImageLabel") or o:IsA("ImageButton")) then return end
+ if not popupCharacterOwner(o) then return end
  local initialId=o.Image:match("rbxassetid://(%d+)") or o.Image:match("[?&]id=(%d+)")
  local state={on=initial==true and initialId==POPUP and o.Visible and o.ImageTransparency<0.95,connections={}};images[o]=state
  local function check()
@@ -68313,17 +70550,11 @@ local function observeImage(o,initial)
  for _,p in ipairs({"Image","Visible","ImageTransparency"}) do local c=connect(o:GetPropertyChangedSignal(p),check);state.connections[c]=true end
  check()
 end
-local function releaseImage(o)
- local state=images[o];if not state then return end
- images[o]=nil
- for c in pairs(state.connections) do c:Disconnect();connections[c]=nil end
- table.clear(state.connections)
-end
 connect(player.PlayerGui.DescendantRemoving,releaseImage)
 local function inspect(o,initial)
  if closed or seen[o] then return end
  local folder=workspace:FindFirstChild("Particles")
- if not folder or not o:IsDescendantOf(folder) then return end
+ if not folder or o.Parent~=folder then return end
  if o.Name=="Star Shower Guide" and o:IsA("BasePart") then
   seen[o]=true
   if not initial then guides[#guides+1]={object=o,time=os.clock(),position=o.Position,origin=o.Position,lagged=(os.clock()-lastUpdateAt>0.12 or os.clock()-lastClientStallAt<0.5),stallCounter=stallCounter} end
@@ -68381,18 +70612,7 @@ local function contactPoint(s,r,now)
  if area then point=Vector2.new(math.clamp(point.X,area.minX,area.maxX),math.clamp(point.Y,area.minZ,area.maxZ)) end
  return point
 end
-connect(workspace.DescendantAdded,function(o)
- local candidate=o.Name=="WarningDisk" or o.Name=="Star Shower Guide"
- local image=o:IsA("ImageLabel") or o:IsA("ImageButton")
- if not candidate and not image then return end
- if candidate then
-  appearanceSerial=appearanceSerial+1
-  appearanceOrder[o]={time=os.clock(),serial=appearanceSerial}
- end
- task.defer(function() if not closed then if image then observeImage(o) end;if candidate then inspect(o,false) end end end)
-end)
-connect(player.PlayerGui.DescendantAdded,function(o) task.defer(function() if not closed then observeImage(o) end end) end)
--- Advance by actual visual removal, never by a predicted 0.3-second slot.
+local boundParticlesFolder, particleAddedConn, particleRemovedConn
 local function advanceOnDisappearance(s,now)
  if s.target and not s.target.ended then return end
  if s.target then
@@ -68431,24 +70651,94 @@ local function completeLight(r,reason)
   if s.target==r then advanceOnDisappearance(s,now) end
  end
 end
-connect(workspace.DescendantRemoving,function(o)
- releaseImage(o)
- for _,r in ipairs(lights) do
-  if r.object==o then
-   log(string.format("Light visual removed at age %.3fs",os.clock()-r.time))
-   completeLight(r,"actual visual removal")
-   break
+local function bindParticlesFolder(folder)
+ if not folder or boundParticlesFolder==folder then return end
+ if particleAddedConn then particleAddedConn:Disconnect();connections[particleAddedConn]=nil;particleAddedConn=nil end
+ if particleRemovedConn then particleRemovedConn:Disconnect();connections[particleRemovedConn]=nil;particleRemovedConn=nil end
+ boundParticlesFolder=folder
+ particleAddedConn=connect(folder.ChildAdded,function(o)
+  if not bridge.allowed() then return end
+  local candidate=o.Name=="WarningDisk" or o.Name=="Star Shower Guide"
+  if not candidate then return end
+  appearanceSerial=appearanceSerial+1
+  appearanceOrder[o]={time=os.clock(),serial=appearanceSerial}
+  task.defer(function() if not closed then inspect(o,false) end end)
+ end)
+ particleRemovedConn=connect(folder.ChildRemoved,function(o)
+  for _,r in ipairs(lights) do
+   if r.object==o then
+    log(string.format("Light visual removed at age %.3fs",os.clock()-r.time))
+    completeLight(r,"actual visual removal")
+    break
+   end
   end
- end
+ end)
+end
+bindParticlesFolder(workspace:FindFirstChild("Particles"))
+connect(workspace.ChildAdded,function(o)
+ if not closed and o.Name=="Particles" then bindParticlesFolder(o) end
 end)
-local scanElapsed=0
+local charPopupConns, playerPopupConns = {}, {}
+local function unbindCharPopups(char)
+ local list=charPopupConns[char];if not list then return end
+ charPopupConns[char]=nil
+ for _,c in ipairs(list) do c:Disconnect();connections[c]=nil end
+ for o in pairs(images) do
+  if not o.Parent or o:IsDescendantOf(char) then releaseImage(o) end
+ end
+end
+local function bindCharPopups(char)
+ if not char or charPopupConns[char] then return end
+ local c1=connect(char.DescendantAdded,function(o)
+  if bridge.allowed() and (o:IsA("ImageLabel") or o:IsA("ImageButton")) then
+   task.defer(function() if not closed then observeImage(o) end end)
+  end
+ end)
+ local c2=connect(char.DescendantRemoving,releaseImage)
+ charPopupConns[char]={c1,c2}
+end
+local function watchPlayerPopups(p)
+ if playerPopupConns[p] then return end
+ if p.Character then bindCharPopups(p.Character) end
+ local ca=connect(p.CharacterAdded,bindCharPopups)
+ local cr=connect(p.CharacterRemoving,unbindCharPopups)
+ playerPopupConns[p]={ca,cr}
+end
+for _,p in ipairs(Players:GetPlayers()) do watchPlayerPopups(p) end
+connect(Players.PlayerAdded,watchPlayerPopups)
+connect(Players.PlayerRemoving,function(p)
+ local plist=playerPopupConns[p]
+ if plist then
+  playerPopupConns[p]=nil
+  for _,c in ipairs(plist) do c:Disconnect();connections[c]=nil end
+ end
+ if p.Character then unbindCharPopups(p.Character) end
+end)
+connect(player.PlayerGui.DescendantAdded,function(o)
+ if not bridge.allowed() or not (o:IsA("ImageLabel") or o:IsA("ImageButton")) then return end
+ task.defer(function() if not closed then observeImage(o) end end)
+end)
+local scanElapsed, wasAllowed = 0, false
 local function updateChase(dt)
  if closed then return end
  if not bridge.allowed() then
-  finish("Safeshower inactive");releasePassive()
-  table.clear(guides);table.clear(lights);table.clear(triggers)
+  if wasAllowed or next(images)~=nil then
+   wasAllowed = false
+   for o in pairs(images) do releaseImage(o) end
+  end
+  if session or #guides>0 or #lights>0 or #triggers>0 then
+   finish("Safeshower inactive");releasePassive()
+   table.clear(guides);table.clear(lights);table.clear(triggers)
+  end
   lastUpdateAt=os.clock()
   return
+ end
+ if not wasAllowed then
+  wasAllowed = true
+  for _,p in ipairs(Players:GetPlayers()) do if p.Character then for _,o in ipairs(p.Character:GetDescendants()) do observeImage(o,true) end end end
+  for _,o in ipairs(player.PlayerGui:GetDescendants()) do observeImage(o,true) end
+  local particles=workspace:FindFirstChild("Particles")
+  if particles then for _,o in ipairs(particles:GetChildren()) do inspect(o,true) end end
  end
  local now=os.clock()
  if now-lastUpdateAt>0.12 then
@@ -68458,15 +70748,9 @@ local function updateChase(dt)
  end
  lastUpdateAt=now
  scanElapsed=scanElapsed+dt
- if scanElapsed>=0.1 then
+ if scanElapsed>=0.15 then
   scanElapsed=0
-  local f=workspace:FindFirstChild("Particles")
-  if f then for _,o in ipairs(f:GetDescendants()) do inspect(o,false) end end
-  for _,p in ipairs(Players:GetPlayers()) do
-   local head=p.Character and p.Character:FindFirstChild("Head")
-   if head then for _,o in ipairs(head:GetDescendants()) do observeImage(o) end end
-  end
-  for o,state in pairs(images) do if o.Parent then state.check() end end
+  for o in pairs(images) do if not o.Parent then releaseImage(o) end end
   for i=#triggers,1,-1 do if now-triggers[i].time>12 then table.remove(triggers,i) end end
   for _,g in ipairs(guides) do
    if not g.resolved then
@@ -68655,11 +70939,14 @@ gui.Parent=player:WaitForChild("PlayerGui")
 bridge.cancel=function(reason) finish(reason or "Cancelled");releasePassive() end
 bridge.close=function() gui:Destroy() end
 renderSequence(nil)
--- Ignore effects already active when launched. Watch future popup activations.
-for _,p in ipairs(Players:GetPlayers()) do if p.Character then for _,o in ipairs(p.Character:GetDescendants()) do observeImage(o,true) end end end
-for _,o in ipairs(player.PlayerGui:GetDescendants()) do observeImage(o,true) end
-local particles=workspace:FindFirstChild("Particles")
-if particles then for _,o in ipairs(particles:GetDescendants()) do inspect(o,true) end end
+-- Ignore effects already active when launched if Safeshower is allowed. Watch future popup activations.
+if bridge.allowed() then
+ wasAllowed = true
+ for _,p in ipairs(Players:GetPlayers()) do if p.Character then for _,o in ipairs(p.Character:GetDescendants()) do observeImage(o,true) end end end
+ for _,o in ipairs(player.PlayerGui:GetDescendants()) do observeImage(o,true) end
+ local particles=workspace:FindFirstChild("Particles")
+ if particles then for _,o in ipairs(particles:GetChildren()) do inspect(o,true) end end
+end
 
 end
  local ok,err=xpcall(startSafeshower,debug.traceback)
@@ -68676,12 +70963,15 @@ ScreenGui.Destroying:Connect(function()
 	crabPlatformSupport:Release()
 	showerController.shuttingDown = true
 	comboController:Shutdown()
+	if flameController and flameController.Shutdown then flameController:Shutdown() end
 	rbcSafety:Reset()
 	meteorMovement:Release()
 	fieldPositionPolicy:ReleaseIdle()
 	fieldPositionPolicy:StopPreview()
 	fieldPositionPolicy:RemoveGuards()
 	showerController:Shutdown()
+	ultraAntiLag:Shutdown()
+	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	visualOptimizer:Shutdown()
 	dupedTokenPolicy.selection = nil
 	smoothMovement:Reset()
@@ -68692,6 +70982,10 @@ ScreenGui.Destroying:Connect(function()
 	if state and state.tweennoclip then
 		pcall(function() state.tweennoclip:Disconnect() end)
 		state.tweennoclip = nil
+	end
+	if state and state.tweenPartsAdded then
+		pcall(function() state.tweenPartsAdded:Disconnect() end)
+		state.tweenPartsAdded = nil
 	end
 
 	for k in pairs(tokenFilter.list) do
@@ -68745,7 +71039,7 @@ do
 	end
 
 	local CoreGui = getService("CoreGui")
-	connections:Add("scripts", CoreGui.DescendantAdded:Connect(onMacrowareAdded))
+	connections:Add("scripts", CoreGui.ChildAdded:Connect(onMacrowareAdded))
 	local guiParents = { CoreGui }
 
 	if gethui then
@@ -68806,6 +71100,7 @@ do
 
 	threads:Add("Stats", function()
 		while task.wait(1) do
+			if cfg.antilag.norender or state.uiCollapsed or not ScreenGui.Enabled then continue end
 			local n = os.clock() - state.start
 			local P = localPlayer.CoreStats.Honey.Value - state.honeyatstart
 			local H = P / n * 3600
@@ -69049,6 +71344,8 @@ do
 								if not state.stop and not state.stopdig then
 									secureCall(gameApi.LocalCollect)
 									task.wait(0.1)
+								else
+									task.wait(0.05)
 								end
 							end
 						end)
@@ -69076,9 +71373,6 @@ do
 				farmFolder.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				farmFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
-				farmFolder.AddSwitch("Farm Combo Coconuts", nil, "autofarm", "farmcombococonuts", { Tooltip = "Maximum Combo 0 = No Limit" })
-				farmFolder.AddSlider("Maximum Combo Amount", nil, 0, 20, "autofarm", "comboamount", { Left = true })
-				farmFolder.AddSwitch("Change Field During Combo (Alt)", nil, "autofarm", "combofield")
 
 				farmFolder.AddSwitch("Farm Duped Tokens", function(n)
 					watchDupedTokens(n)
@@ -69091,6 +71385,11 @@ do
 						dupedTokenPolicy.bearCombat.active = false
 					end
 				end, "autofarm", "bearinspiretiming", { Tooltip = "During Scorching Star, prioritize Bear Morph and Inspire. Otherwise refresh Bear Morph at 10 seconds remaining. Off: use the duped allowlist plus Smileys." })
+				if cfg.autofarm.smileymigrated ~= true then
+					if cfg.autofarm.smileytime == 4 then cfg.autofarm.smileytime = 1 end
+					cfg.autofarm.smileymigrated = true
+					saveConfig()
+				end
 				farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", { Left = true })
 
 				farmFolder.AddSwitch("Farm Fires", function(n)
@@ -69114,48 +71413,23 @@ do
 				farmFolder.AddSwitch("Farm Meteor Showers", function()meteorMovement:Release()end, "autofarm", "farmmeteorshowers")
 				farmFolder.AddSwitch("Dynamic Meteor Speed", function()meteorMovement:Release()end, "autofarm", "dynamicmeteors")
 
-				farmFolder.AddSwitch("Farm Precise", function(n)
-					watchStations(n)
-				end, "autofarm", "farmprecise")
+				if cfg.autofarm.precisionmigrated ~= true then
+					local enabled = (cfg.autofarm.precisionupkeep ~= false) or (cfg.autofarm.farmprecise == true) or (cfg.autofarm.farmprecisemark == true)
+					cfg.autofarm.precisionupkeep = enabled
+					cfg.autofarm.farmprecise = enabled
+					cfg.autofarm.farmprecisemark = enabled
+					cfg.autofarm.trackprecise = false
+					cfg.autofarm.precisionmigrated = true
+					saveConfig()
+				end
 
-				farmFolder.AddSwitch("Farm Precise Mark", function(n)
-					watchStations(n)
-				end, "autofarm", "farmprecisemark")
-
-				farmFolder.AddSwitch("Maintain Precision / Spam Marks", nil, "autofarm", "precisionupkeep", {Tooltip="Prioritize Precision to 10x, refresh below 65% duration, then prioritize purple marks. Overrides ordinary gathering order."})
-				farmFolder.AddSwitch("Track Precise", function(n)
-					if n then
-						local n, q = pcall(function()
-							local P = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(P) then
-								local u
-
-								u = hookfunction(P, newcclosure(function(...)
-									local O = { ... }
-									local o, Z = O[1], O[2]
-									if not o or not Z or not tracked or tokenFilter:LocalFX(o, Z) then
-										return u(...)
-									end
-								end))
-
-								tokenFilter.list[P] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Track Precise", "Failed to hook function:\n" .. tostring(q))
-						end
-					end
-				end, "autofarm", "trackprecise", {
-					Hook = true,
-					Tooltip = [[This will detect which targets are from
-which bees and get all 3 targets if
-2 were hit by mistake while getting mark]],
-				})
-
-				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
+				farmFolder.AddSwitch("Auto Precision (10x + 3 Marks)", function(enabled)
+					cfg.autofarm.farmprecise = enabled
+					cfg.autofarm.farmprecisemark = enabled
+					cfg.autofarm.trackprecise = false
+					watchStations(enabled)
+					watchPreciseFX(enabled)
+				end, "autofarm", "precisionupkeep", { Tooltip = "Automatically tracks Target Practice groups, collects Target Practice tokens, chains all 3 crosshairs to build & maintain 10x Precision, keeps 3 Precise Marks up, and continues farming purple marks whenever Precision is healthy." })
 
 				farmFolder.AddSwitch("Farm Puppy Ball", function(n)
 					if n and not connections:Get("puppyball") then
@@ -69489,12 +71763,22 @@ which bees and get all 3 targets if
 				setFacing(n)
 			end, "face", "center")
 
-			faceFolder.AddSwitch("Face Fires", function(n)
-				watchFlames(n)
-				setFacing(n)
-			end, "face", "fires")
+			if cfg.face.flamemigrated ~= true then
+				if cfg.face.fires == true or cfg.face.refresh == true then
+					cfg.face.optimalflames = true
+				end
+				cfg.face.fires = false
+				cfg.face.refresh = false
+				cfg.face.flamemigrated = true
+				saveConfig()
+			end
 
-			faceFolder.AddSwitch("Refresh Flames", nil, "face", "refresh", { FaceFires = true })
+			faceFolder.AddSwitch("Optimal Flame Refreshing", function(enabled)
+				watchFlames(enabled)
+				if flameController and flameController.SetEnabled then
+					flameController:SetEnabled(enabled)
+				end
+			end, "face", "optimalflames", { Tooltip = "Faces and refreshes expiring flames at optimal age (3.5s normal / 5.4s with Flame Fuel, or <=1.5s remaining) using high-torque BodyGyro without stalling Auto-Dig." })
 			faceFolder.AddSwitch("Farm With Shift Lock", nil, "face", "shiftlock")
 			faceFolder.AddDropdown("Face Method", { "Shift Lock", "BodyGyro" }, nil, nil, "face", "method")
 			faceFolder.AddDropdown("Shift Lock Direction", { "North", "East", "South", "West" }, nil, nil, "face", "sldirection")
@@ -69655,6 +71939,7 @@ which bees and get all 3 targets if
 					task.wait(5)
 
 					while task.wait(1) do
+						if cfg.antilag.norender or state.uiCollapsed or not ScreenGui.Enabled then continue end
 						commandoLabel.Text = "Commando Chick: " .. (mobCooldown(monsterSpawners["Commando Chick"], true) or "✅")
 						crabLabel.Text = "Coconut Crab: " .. (mobCooldown(monsterSpawners.CoconutCrab, true) or "✅")
 						tunnelBearLabel.Text = "Tunnel Bear: " .. (mobCooldown(monsterSpawners.TunnelBear, true) or "✅")
@@ -69964,6 +72249,7 @@ which bees and get all 3 targets if
 
 				threads:Add("PlanterStats", function()
 					while task.wait(3) do
+						if cfg.antilag.norender or state.uiCollapsed or not ScreenGui.Enabled then continue end
 						for i = 1, 3 do
 							local text = planterTimeLeft(tracked.planters[i], true) or "Planter " .. i .. ": 0?"
 
@@ -70309,6 +72595,7 @@ which bees and get all 3 targets if
 					"Blue Field Booster",
 					"Red Field Booster",
 					"Loaded Dice",
+					"Smooth Dice",
 					"Field Dice",
 					"Glitter",
 				}, nil, nil, "boosters", "allowed", { Multiple = true })
@@ -71499,6 +73786,7 @@ which bees and get all 3 targets if
 						threads:Cancel("walkspeed")
 					else
 						threads:Add("walkspeed", function()
+							local cachedModifiers, modifiersAt = nil, -1
 							while task.wait(0.1) do
 								if not cfg.vars.walkdynamic then
 									local walkspeed = cfg.vars.walkspeed
@@ -71511,7 +73799,12 @@ which bees and get all 3 targets if
 								end
 
 								if cfg.vars.walkdynamic then
-									local modifiers = gameApi:Cache({ "ModifierCaches", "Value" })
+									local nowClock = os.clock()
+									if nowClock - modifiersAt >= 0.5 then
+										cachedModifiers = gameApi:Cache({ "ModifierCaches", "Value" })
+										modifiersAt = nowClock
+									end
+									local modifiers = cachedModifiers
 
 									if not (not modifiers or not modifiers.PlayerMovespeed or not modifiers.PlayerMovespeed._) then
 										local walkSpeed = modifiers.PlayerMovespeed._ * cfg.vars.walkspeed2
@@ -71820,284 +74113,54 @@ Are you sure you want to enable it?]])
 
 				Debug.Toggle(true)
 
-				antiLagFolder.AddSwitch("Hide Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local u = require(ReplicatedStorage.CollectiblesAnimator)
-
-							if not isfunctionhooked(u.Spawn) then
-								local P
-
-								P = hookfunction(u.Spawn, function(...)
-									if not ... or not tracked then
-										return P(...)
-									else
-										tokenFilter.TokenSpawn(...)
-									end
-								end)
-
-								hookfunction(u.AnimateCollect, function()
-								end)
-
-								hookfunction(u.Destroy, function()
-								end)
-
-								hookfunction(u.Update, function()
-								end)
-
-								tokenFilter.list[u.AnimateCollect] = true
-								tokenFilter.list[u.Destroy] = true
-								tokenFilter.list[u.Update] = true
-								tokenFilter.list[u.Spawn] = true
-								local P = workspace:FindFirstChild("Collectibles")
-
-								if P then
-									P:Destroy()
-									tracked.tokenlink = {}
-									tracked.tokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Tokens", "Failed to hook function:\n" .. tostring(p))
-						end
+				if not cfg.antilag.migrated then
+					local legacyVisual = cfg.antilag.main or cfg.antilag.aggressivevisuals or cfg.antilag.visualeffects
+						or cfg.antilag.textures or cfg.antilag.decorations or cfg.antilag.bees or cfg.antilag.frogs
+						or cfg.antilag.flowers or cfg.antilag.balloons or cfg.antilag.players
+					if legacyVisual then cfg.antilag.ultra = true end
+					for _, k in ipairs({
+						"tokens", "particles", "precise", "dupedtokens", "stations", "bssui", "main",
+						"aggressivevisuals", "visualeffects", "textures", "decorations", "bees", "frogs",
+						"flowers", "balloons", "players",
+					}) do
+						cfg.antilag[k] = false
 					end
-				end, "antilag", "tokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Particles", function(n)
-					if n then
-						local n, p = pcall(function()
-							local o = require(ReplicatedStorage.LocalAmulets).CreatePlayerAmulets
-
-							if not isfunctionhooked(o) then
-								hookfunction(o, function()
-								end)
-
-								tokenFilter.list[o] = true
-							end
-
-							local o = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(o) then
-								local l
-
-								l = hookfunction(o, function(...)
-									local G = { ... }
-									local u, y = G[1], G[2]
-									if not u or not y or not tracked or tokenFilter:LocalFX(u, y) then
-										return l(...)
-									end
-								end)
-
-								tokenFilter.list[o] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Particles", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "particles", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Precise Targets", function(n)
-					if n then
-						local n, p = pcall(function()
-							local O = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(O) then
-								local P
-
-								P = hookfunction(O, function(...)
-									local H = { ... }
-									local G, L = H[1], H[2]
-									if not G or not L or not tracked or tokenFilter:LocalFX(G, L) then
-										return P(...)
-									end
-								end)
-
-								tokenFilter.list[O] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Precise Targets", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "precise", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Duped Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local y = require(ReplicatedStorage.DupedTokensAnimator)
-
-							if not isfunctionhooked(y.Spawn) then
-								local P
-
-								P = hookfunction(y.Spawn, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter:DupedTokenSpawn(H)
-									end
-								end)
-
-								tokenFilter.list[y.Spawn] = true
-								local P
-
-								P = hookfunction(y.Destroy, function(H, Z)
-									if not H or not tracked then
-										return P(H, Z)
-									else
-										tokenFilter.DupedTokenDestroy(H)
-									end
-								end)
-
-								tokenFilter.list[y.Destroy] = true
-								local P
-
-								P = hookfunction(y.Charge, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter.DupedTokenCharge(H)
-									end
-								end)
-
-								tokenFilter.list[y.Charge] = true
-								local P
-
-								P = hookfunction(y.Uncharge, function(O)
-									if not O or not tracked then
-										return P(O)
-									else
-										tokenFilter.DupedTokenUncharge(O)
-									end
-								end)
-
-								tokenFilter.list[y.Uncharge] = true
-								local P = workspace.Camera:FindFirstChild("DupedTokens")
-
-								if P then
-									P:Destroy()
-									tracked.dupedbear = {}
-									tracked.dupedsmiley = {}
-									tracked.dupedtokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Duped Tokens", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "dupedtokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Marks", function(n)
-					if n then
-						local n, p = pcall(function()
-							local L = require(ReplicatedStorage.ClientScripts.Listeners.StationsListener).Actions
-
-							if not isfunctionhooked(L.Spawn) then
-								local l
-
-								l = hookfunction(L.Spawn, function(u)
-									if tracked then
-										tokenFilter.StationSpawn(u)
-									else
-										return l(l)
-									end
-								end)
-
-								local l
-
-								l = hookfunction(L.AnimDestroy, function(u)
-									if tracked then
-										tracked.precisemark[u.Id] = nil
-										tracked.marks[u.Id] = nil
-									else
-										return l(l)
-									end
-								end)
-
-								tokenFilter.list[L.AnimDestroy] = true
-								tokenFilter.list[L.Spawn] = true
-								local l = workspace:FindFirstChild("Stations")
-
-								if l then
-									l:Destroy()
-									tracked.precisemark = {}
-									tracked.marks = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Marks", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "stations", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Bees", function(enabled) visualOptimizer:Set("bees",enabled) end, "antilag", "bees")
-				antiLagFolder.AddSwitch("Hide Frogs", function(enabled) visualOptimizer:Set("frogs",enabled) end, "antilag", "frogs")
-
-				antiLagFolder.AddSwitch("Hide Flowers", function(enabled) visualOptimizer:Set("flowers",enabled) end, "antilag", "flowers")
-
-				antiLagFolder.AddSwitch("Hide Balloons",function(enabled)
-                    visualOptimizer:Set("balloons",enabled)
-                end,"antilag","balloons")
-
-				local destroyTexturesSwitch = antiLagFolder.AddSwitch("Strip Decorative Textures", function(enabled)
-					cfg.antilag.textures=enabled
-					visualOptimizer:Set("textures",enabled)
+					cfg.antilag.migrated = true
 					saveConfig()
-				end)
-				antiLagFolder.AddSwitch("Hide Decorations (Keep Game Objects)",function(enabled)
-					visualOptimizer:Set("decorations",enabled)
-				end,"antilag","decorations")
-				antiLagFolder.AddSwitch("Disable Visual Effects",function(enabled)
-					visualOptimizer:Set("effects",enabled)
-				end,"antilag","visualeffects")
-				antiLagFolder.AddSwitch("Aggressive Visual Optimization",function(enabled)
-					visualOptimizer:Set("aggressive",enabled)
-				end,"antilag","aggressivevisuals")
-				antiLagFolder.AddLabel("Preserves tokens, marks, hitboxes, collision and game folders")
-				antiLagFolder.AddLabel("Visual changes do not block asset downloads or enforce a RAM cap")
+				end
 
-				destroyTexturesSwitch.Set(cfg.antilag.textures)
+				antiLagFolder.AddSwitch("Ultra Anti-Lag", function(enabled)
+					ultraAntiLag:Set(enabled)
+				end, "antilag", "ultra", { Tooltip = "Maximum FPS boost: disables shadows/fog/IBL/post-FX/PollenPopUps, detaches bees & cosmetic map decos, hides flowers/balloons/other players/particles, skips cosmetic collect arcs & VFX, disables flame particle rendering (flame data kept), hides other players' name tags, and hides PlayerList/Emotes CoreGui without touching gameplay tokens, marks, crosshairs, combos, blooms, petals, flames, or player positions." })
 
-				antiLagFolder.AddSwitch("Disable 3D Rendering", function(n)
+				antiLagFolder.AddSwitch("Max Alt Anti-Lag (Virtual Tokens & FX)", function(enabled)
+					ultraAntiLag:SetMaxAlt(enabled)
+				end, "antilag", "maxalt", { Hook = true, Tooltip = "Old Atlas+ max CPU/RAM mode for alts: virtualizes tokens, particles, duped tokens & marks (stops CollectiblesAnimator.Update & LocalFX spam) and destroys bees/flowers/decorations while keeping combos, precision, duped smileys, flames, and player positions working." })
+
+				antiLagFolder.AddSwitch("Disable 3D Rendering (AFK black screen)", function(n)
 					RunService:Set3dRenderingEnabled(not n)
+					ultraAntiLag:SetNoRenderChat(n == true)
 
 					if n then
-						local n = Instance.new("Frame")
-						n.Size = UDim2.new(1, 0, 1, 0)
-						n.BackgroundColor3 = Color3.new(0, 0, 0)
-						n.BorderSizePixel = 0
-						n.ZIndex = 0
-						n.Parent = ScreenGui
+						local overlay = ScreenGui:FindFirstChild("AtlasBlackScreen")
+						if not overlay then
+							overlay = Instance.new("Frame")
+							overlay.Name = "AtlasBlackScreen"
+							overlay.Size = UDim2.new(1, 0, 1, 0)
+							overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+							overlay.BorderSizePixel = 0
+							overlay.ZIndex = 0
+							overlay.Parent = ScreenGui
+						end
 					else
-						local n = ScreenGui:FindFirstChild("Frame")
-
-						if n then
-							n:Destroy()
+						local overlay = ScreenGui:FindFirstChild("AtlasBlackScreen")
+						if overlay then
+							overlay:Destroy()
 						end
 					end
 				end, "antilag", "norender")
 
-				antiLagFolder.AddSwitch("Hide Other Players",function(enabled)
-					visualOptimizer:Set("players",enabled)
-				end,"antilag","players")
-
-				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
-					localPlayer.PlayerGui.ScreenGui.Enabled = not n
-				end, "antilag", "bssui")
-
-				antiLagFolder.AddSwitch("Anti Lag",function(enabled)
-					visualOptimizer:Set("main",enabled)
-				end,"antilag","main")
+				antiLagFolder.AddLabel("Safe FPS boost: preserves tokens, marks, crosshairs, combos, blooms, petals, flames & player positions")
 
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
@@ -72176,48 +74239,8 @@ Are you sure you want to enable it?]])
 
 									local field = getFieldAt(getRootPart().Position)
 									local nearest = nil
-									local flying = nil
 
-									if cfg.autofarm.farmcombococonuts then
-										local comboamount = cfg.autofarm.comboamount
-										local comboamount2 = tracked.comboamount
-										local ok = comboamount == 0 or not comboamount2
-
-										if not ok then
-											local time = comboamount2.time
-											ok = os.clock() - time > 30 or comboamount2.amount < comboamount
-										end
-
-										if ok then
-											for k in pairs(tracked.combococonuts) do
-				if comboController:Managed() then break end
-												if getFieldAt(k.Position) == field then
-													local distance = distanceTo(k.Position, true)
-
-													if not nearest or distance < nearest.d then
-														nearest = { d = distance, v = k }
-													end
-												end
-											end
-
-											if nearest then
-												local nearestTarget = nearest.v
-
-												if comboamount ~= 0 then
-													tracked.comboamount = {
-														time = os.clock(),
-														amount = nearestTarget.Name == true and nearestTarget.Points or tonumber(string.match(nearestTarget.GuiAttach.Gui.TextLabel.Text, "%d+")) or 1,
-													}
-												end
-
-												flying = true
-												flyTo(nearestTarget, "combococonuts")
-											end
-										end
-									end
-
-
-									if not flying and not (not cfg.detected.fastcoconuttween or not cfg.autofarm.farmcoconuts and (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100))) then
+									if not (not cfg.detected.fastcoconuttween or not cfg.autofarm.farmcoconuts and (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100))) then
 										for k in pairs(tracked.coconuts) do
 											local start = k.Name == true and k.Start or k.Transparency
 
@@ -72300,22 +74323,6 @@ Are you sure you want to enable it?]])
 				detectedFolder.Toggle(true, true)
 			end
 
-			comboController.travel=function(goal,field,deadline)
-				-- Reuse the navigation graph without the normal travel helper's reset-on-failure path.
-				local path=findPath(getRootPart().Position,goal,false)
-				if not path then return false end
-				for _,waypoint in ipairs(path)do
-					if waypoint.Label~="" and waypoint.Label~="Jump" and waypoint.Label~="Jump1" then return false end
-					local h=getHumanoid()
-					if waypoint.Label=="Jump" or waypoint.Label=="Jump1" then h.Jump=true end
-					h:MoveTo(waypoint.Position)
-					while distanceTo(waypoint.Position)>4 do
-						if state.stop or not comboController.active or h.Health<=0 or os.clock()>deadline then return false end
-						RunService.Heartbeat:Wait()
-					end
-				end
-				return true
-			end
 			comboController.installObserver=function(self)
 				if self.observesRemote or self.observerInstalled then return end
 				local ok=pcall(function()
@@ -72352,11 +74359,12 @@ Are you sure you want to enable it?]])
 			showerController:Start()
 			threads:Add("rbcHourlyInventory",function()
 				while cfg and state do
-					if not state.disconnect then
+					local rbcOn = (cfg.rbc and cfg.rbc.enabled) or (cfg.webhook and cfg.webhook.rbc)
+					if rbcOn and not state.disconnect then
 						local ok,snapshot=pcall(function()return inventory:Fetch()end)
 						if ok then rbcHourly:Sample(snapshot,os.clock()) end
 					end
-					task.wait(5)
+					task.wait(rbcOn and 5 or 10)
 				end
 			end)
 			mondoHop:Start()

@@ -1,10 +1,12 @@
-# Atlas VI4 trong repo của Hoàng Ân
+# Atlas VI5 trong repo của Hoàng Ân
 
-Nền: **DarkBotGen/atlasbss, atlasbss.lua, commit 59297071a022532b9a5556f7aa65595dcf9073c0**, bản mới nhất kiểm tra ngày 24/11/2026. Commit này ở ngày 22/11/2026. Đây là Atlas+ bên thứ ba, chưa xác minh tương đương Atlas 1.2 chính chủ.
+Nền: **DarkBotGen/Extra, atlasbss.lua, commit 1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075**, cập nhật lúc 07:37 ngày 01/12/2026 giờ Việt Nam. Commit được xác định khi đối chiếu nhánh chính ngày 04/12/2026.
 
-Nguồn đối chiếu: https://github.com/DarkBotGen/atlasbss/blob/59297071a022532b9a5556f7aa65595dcf9073c0/atlasbss.lua
+Nguồn đối chiếu: https://github.com/DarkBotGen/Extra/blob/1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075/atlasbss.lua
 
-## Thay đổi UI trong VI4
+Bản này cập nhật Atlas+ thường với Max Alt Anti-Lag, giữ Bloom và PetalPart trong chế độ giảm tải, cùng các thay đổi Precision, Flame Refreshing, Smiley và Coconut Combo của nhánh thường.
+
+## Thay đổi UI trong VI5
 
 - Bỏ dòng thông tin nguồn/ngày/commit trong Home; thông tin nguồn vẫn ghi tại tài liệu và metadata repo.
 - Các tab được tạo một lần trong khung GUI, đổi tab bằng Visible thay vì tháo/gắn lại cả cây.
@@ -14,12 +16,12 @@ Nguồn đối chiếu: https://github.com/DarkBotGen/atlasbss/blob/59297071a022
 - Thêm trạng thái Mondo Hop và nút chép trạng thái. Chỉ đọc điều kiện, worker, phiên, private ID và trạng thái chuyển server; không sửa cơ chế hop hay session.
 - Chưa xác định nguyên nhân riêng trong phiên Roblox của người dùng. Đánh/loot Mondo rồi quay về bãi farm có thể là luồng Auto Kill thường, cần trạng thái/log để phân biệt.
 
-## Phạm vi bản VI4
+## Phạm vi bản VI5
 
-- Dựng lại trực tiếp từ nền trên; không dùng source VI2 làm nền.
+- Chuyển lớp giao diện và cấu hình của VI4 sang nền trên. Dùng các cơ chế game của Atlas+ thường.
 - Giữ nguyên logic game của upstream: Stop Everything, Shower Resume, Mondo Resume, Autofarm, di chuyển, Walk Speed, RBC, Puffshroom và Royal Jelly.
 - Bỏ toàn bộ vá Resume cũ của bản thử. Không mang bản vá khởi động/chờ loading cũ sang.
-- Chỉ bổ sung giao diện: tiếng Việt cho mô tả, trợ giúp và các tên tùy chọn đã chọn; giữ tên bee, vật phẩm, skill, bãi và các giá trị dropdown của game.
+- Chỉ bổ sung giao diện: tiếng Việt cho mô tả, trợ giúp và các tên tùy chọn đã chọn, bao gồm Max Alt Anti-Lag và Optimal Flame Refreshing; giữ tên bee, vật phẩm, skill, bãi và các giá trị dropdown của game.
 - Chữ căn giữa ô, dòng dài tự xuống hàng và giãn chiều cao; tab Webhook giữ một dòng. Slider chừa vùng riêng cho giá trị số.
 - Nút `?` mở mô tả ngay dưới tùy chọn, không dùng popup góc màn hình cho trợ giúp.
 - Các mục Puffshroom mới có mô tả tiếng Việt. Mondo Hop được ghi rõ phải bắt đầu từ private server. Hiển thị vùng có người là 4 phần của bãi đang xem và cần bật xem vùng farm.
@@ -31,8 +33,8 @@ Nguồn đối chiếu: https://github.com/DarkBotGen/atlasbss/blob/59297071a022
 
 ## Hai launcher
 
-- `../atlas.lua`: bản VI4 thường, không có bản vá Resume cũ và không chèn D1.
-- `../atlas-debug.lua`: cùng nền VI4, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
+- `../atlas.lua`: bản VI5 thường, không có bản vá Resume cũ và không chèn D1.
+- `../atlas-debug.lua`: cùng nền VI5, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
 
 Chạy lại từ một phiên Roblox mới để không còn tác vụ/GUI của bản trước trong phiên.
 
