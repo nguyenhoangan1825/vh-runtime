@@ -1,11 +1,11 @@
 {
-  "ui": "5.3",
+  "ui": "5.4",
   "upstream_commit": "1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075",
   "custom_resume_fix": false,
-  "source_commit": "dcb8e32dd35ad16cec96a4eb8bbd8718352242bf",
-  "source_sha256": "9e768332f4ed26cced004bb0835e635f17398a04cc20875ae54268b9bec86290",
-  "source_bytes": 2801549,
-  "source_adler32": 3846835347,
-  "debug_sha256": "6ba56b292695de853a024c3d167994ed79e4df0f66d419fb68ff3c159aef4629",
-  "debug_adler32": 2843594143
+  "source_commit": "9bfc300b4ab7429bce749f6eb0337b9aafce87aa",
+  "source_sha256": "650cba32df92d642e8fab68f390e1882e0a7c05ded07b8e8962b7e04b76e1e02",
+  "source_bytes": 2803247,
+  "source_adler32": 3255457938,
+  "debug_sha256": "ba44b33be9f9197b38b33ddf9206f3330f7e12dd51856a5d7cbb7dc659b78d56",
+  "debug_adler32": 62790065
 }

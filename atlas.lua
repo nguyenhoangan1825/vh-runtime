@@ -1,11 +1,11 @@
 -- Atlas+: source hosted and pinned in nguyenhoangan1825/vh-runtime.
 -- Full editable source: atlas/source.lua; provenance: atlas/ORIGIN.md.
 -- Config folder: atlas-test/. Diagnostic variant adds observation-only logs.
-local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/dcb8e32dd35ad16cec96a4eb8bbd8718352242bf/atlas/source.lua"
-local EXPECTED_BYTES = 2801549
-local EXPECTED_ADLER = 3846835347
-local PATCHED_ADLER = 3846835347
-local TAG = "[Atlas+ 5.3] "
+local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/9bfc300b4ab7429bce749f6eb0337b9aafce87aa/atlas/source.lua"
+local EXPECTED_BYTES = 2803247
+local EXPECTED_ADLER = 3255457938
+local PATCHED_ADLER = 3255457938
+local TAG = "[Atlas+ 5.4] "
 local env = getgenv and getgenv() or _G
 local function fail(message) error(TAG .. tostring(message), 0) end
 local function log(message) print(TAG .. tostring(message)) end
