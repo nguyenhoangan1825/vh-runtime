@@ -182,6 +182,11 @@ local cfg = {
 	antilag = {
 		ultra = false,
 		maxalt = false,
+		hide_mark_visuals = false,
+		hide_precise_visuals = false,
+		hide_bubble_visuals = false,
+		hide_frog_visuals = false,
+		hide_bss_ui = false,
 		migrated = false,
 		aggressivevisuals = false,
 		visualeffects = false,
@@ -1794,6 +1799,8 @@ local ultraAntiLag = {
 	ultraRequested = false,
 	maxAlt = false,
 	visualRoots = {},
+	visibilityOptions = {},
+	savedBssUi = setmetatable({}, { __mode = "k" }),
 	savedProps = {},
 	savedEnvProps = {},
 	savedTransientProps = setmetatable({}, { __mode = "k" }),
@@ -1955,7 +1962,7 @@ do
 		end
 	end
 
-	function ultraAntiLag:WatchVisualRoot(name, root)
+	function ultraAntiLag:WatchVisualRoot(name, root, applyOption)
 		local previous = self.visualRoots[name]
 		if (previous and previous.root or nil) == root then return end
 
@@ -1971,7 +1978,12 @@ do
 		local binding = { root = root, saved = setmetatable({}, { __mode = "k" }) }
 		self.visualRoots[name] = binding
 		local function hide(object)
-			if not self.enabled or self.visualRoots[name] ~= binding or not object:IsDescendantOf(root) then return end
+			if self.visualRoots[name] ~= binding or not object:IsDescendantOf(root) then return end
+			if applyOption then
+				applyOption(object, binding.saved, root)
+				return
+			end
+			if not self.enabled then return end
 			-- Preserve the base opacity, texture IDs, touch state and tracking data.
 			if object:IsA("BasePart") then
 				self:Remember(binding.saved, object, "LocalTransparencyModifier", 1)
@@ -1993,6 +2005,97 @@ do
 			end
 		end))
 		for _, object in ipairs(root:GetDescendants()) do hide(object) end
+	end
+
+	local particleVisibilityOptions = {
+		AreaRing = "marks",
+		Crosshair = "precise",
+		Bubble = "bubbles",
+		Frog = "frogs",
+		Frogs = "frogs",
+	}
+
+	local function hideOptionGeometry(self, object, saved)
+		-- Ultra owns particle emitters, beams and trails in Particles. These options
+		-- change display properties independently so either mode can be toggled off.
+		if object:IsA("BasePart") or object:IsA("Decal") or object:IsA("Texture") then
+			self:Remember(saved, object, "LocalTransparencyModifier", 1)
+		elseif object:IsA("BillboardGui") or object:IsA("SurfaceGui") then
+			self:Remember(saved, object, "Enabled", false)
+		end
+	end
+
+	local function hideFrogVisuals(self, object, saved)
+		hideOptionGeometry(self, object, saved)
+		if object:IsA("Sound") then self:Remember(saved, object, "Volume", 0) end
+	end
+
+	function ultraAntiLag:RefreshVisibilityWorld()
+		local options = self.visibilityOptions
+		local anyEnabled = options.marks or options.precise or options.bubbles or options.frogs
+		if anyEnabled and not connections:Get("antiLagOptions.WorldAdded") then
+			local function rebind(child)
+				local name = child.Name
+				if name == "Particles" or name == "Stations" or name == "Frogs" then
+					self:RefreshVisibilityWorld()
+				end
+			end
+			connections:Add("antiLagOptions.WorldAdded", workspace.ChildAdded:Connect(rebind))
+			connections:Add("antiLagOptions.WorldRemoved", workspace.ChildRemoved:Connect(rebind))
+		elseif not anyEnabled then
+			connections:Cancel("antiLagOptions.WorldAdded")
+			connections:Cancel("antiLagOptions.WorldRemoved")
+		end
+
+		self:WatchVisualRoot("OptionStations", options.marks and workspace:FindFirstChild("Stations") or nil, function(object, saved)
+			hideOptionGeometry(self, object, saved)
+		end)
+		self:WatchVisualRoot("OptionFrogs", options.frogs and workspace:FindFirstChild("Frogs") or nil, function(object, saved)
+			hideFrogVisuals(self, object, saved)
+		end)
+		self:WatchVisualRoot("OptionParticles", anyEnabled and workspace:FindFirstChild("Particles") or nil, function(object, saved, root)
+			local member = object
+			while member.Parent and member.Parent ~= root do member = member.Parent end
+			local option = particleVisibilityOptions[member.Name]
+			if not option or not options[option] then return end
+			if option == "frogs" then
+				hideFrogVisuals(self, object, saved)
+			else
+				hideOptionGeometry(self, object, saved)
+			end
+		end)
+	end
+
+	function ultraAntiLag:WatchBssUi()
+		connections:Cancel("antiLagOptions.HudAdded")
+		connections:Cancel("antiLagOptions.HudRemoved")
+		self:RestoreTable(self.savedBssUi, true)
+		if not self.visibilityOptions.bssui then return end
+		local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+		if not playerGui then return end
+
+		local function sync(child)
+			if not self.visibilityOptions.bssui or (child and child.Name ~= "ScreenGui") then return end
+			self:RestoreTable(self.savedBssUi, true)
+			local hud = playerGui:FindFirstChild("ScreenGui")
+			if hud and hud:IsA("ScreenGui") then self:Remember(self.savedBssUi, hud, "Enabled", false) end
+		end
+		connections:Add("antiLagOptions.HudAdded", playerGui.ChildAdded:Connect(sync))
+		connections:Add("antiLagOptions.HudRemoved", playerGui.ChildRemoved:Connect(sync))
+		sync()
+	end
+
+	function ultraAntiLag:SetVisibilityOption(name, enabled)
+		enabled = enabled == true
+		if (self.visibilityOptions[name] == true) == enabled then return end
+		self.visibilityOptions[name] = enabled and true or nil
+		if name == "bssui" then
+			self:WatchBssUi()
+		else
+			-- The selected particle groups use one listener and one saved-property table.
+			self:WatchVisualRoot("OptionParticles", nil)
+			self:RefreshVisibilityWorld()
+		end
 	end
 
 	function ultraAntiLag:WatchVisualCamera()
@@ -2331,7 +2434,9 @@ do
 		table.clear(self.playerChars)
 
 		if not enabled then
-			for name in pairs(self.visualRoots) do self:WatchVisualRoot(name, nil) end
+			for _, name in ipairs({ "Balloons", "Collectibles", "DupedTokens" }) do
+				self:WatchVisualRoot(name, nil)
+			end
 			self:UnwrapAll()
 			self:RestoreList(self.detachedBees, self.detachedBeeSet)
 			self:RestoreList(self.detached, self.detachedSet)
@@ -2927,6 +3032,9 @@ do
 	end
 
 	function ultraAntiLag:Shutdown()
+		table.clear(self.visibilityOptions)
+		self:RefreshVisibilityWorld()
+		self:WatchBssUi()
 		self.ultraRequested = false
 		self:SetNoRenderChat(false)
 		self:SetMaxAlt(false)
@@ -2975,6 +3083,13 @@ do
 local ui=ui -- Keep pending UI callbacks safe if the upstream shutdown clears its ui variable.
 ui.viDictionary = {
  ["Hides token and balloon visuals and reduces effects. Token and balloon tracking still runs. Ultra resumes when Max Alt is turned off."]="Ẩn hình token, bóng và giảm hiệu ứng. Farm token và farm dưới bóng vẫn chạy. Ultra tự bật lại khi tắt Max Alt nếu ô Ultra còn tick.",
+ ["Extra Anti-Lag"]="Anti-Lag tùy chỉnh",
+ ["Hide Mark Visuals"]="Ẩn hình vòng mark",
+ ["Hide Precise Target Visuals"]="Ẩn hình dấu ngắm Precise",
+ ["Hide Bubble Visuals"]="Ẩn hình bong bóng Bubble",
+ ["Hide Frog Visuals"]="Ẩn hình và tiếng ếch",
+ ["Hide BSS UI"]="Ẩn giao diện Bee Swarm",
+ ["Hides Bee Swarm's screen interface, including its interaction buttons."]="Ẩn giao diện Bee Swarm, kể cả các nút tương tác của game.",
  ["Max Alt Anti-Lag (Virtual Tokens & FX)"]="Max Alt Anti-Lag (token và hiệu ứng ảo)",
  ["Old Atlas+ max CPU/RAM mode for alts: virtualizes tokens, particles, duped tokens & marks (stops CollectiblesAnimator.Update & LocalFX spam) and destroys bees/flowers/decorations while keeping combos, precision, duped smileys, flames, and player positions working."]="Chế độ giảm tải CPU/RAM cho acc phụ. Xử lý token, hiệu ứng, token duped và mark theo dạng ảo, đồng thời gỡ ong, hoa và đồ trang trí phía client. Combo, Precision, Smiley duped, Flame và vị trí người chơi vẫn hoạt động.",
  ["Optimal Flame Refreshing"]="Làm mới Flame tối ưu",
@@ -5439,7 +5554,7 @@ do
 		end
 	end))
 
-	local title = "Atlas+ [VI5.2]"
+	local title = "Atlas+ 5.3"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -74047,6 +74162,7 @@ do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
 				local antiLagFolder = debug_.AddFolder("Anti Lag", true)
+				local visibilityFolder = debug_.AddFolder("Extra Anti-Lag", true)
 				local detectedFolder = debug_.AddFolder("Detected Features")
 
 				Debug.AddSwitch("Anonymous Mode", function(enabled)
@@ -74184,6 +74300,19 @@ Are you sure you want to enable it?]])
 				antiLagFolder.AddLabel("Ultra ẩn hình token và bóng. Farm token và farm dưới bóng vẫn dùng dữ liệu gốc.")
 
 				antiLagFolder.Toggle(true, true)
+				for _, option in ipairs({
+					{ "Hide Mark Visuals", "marks", "hide_mark_visuals" },
+					{ "Hide Precise Target Visuals", "precise", "hide_precise_visuals" },
+					{ "Hide Bubble Visuals", "bubbles", "hide_bubble_visuals" },
+					{ "Hide Frog Visuals", "frogs", "hide_frog_visuals" },
+					{ "Hide BSS UI", "bssui", "hide_bss_ui", {
+						Tooltip = "Hides Bee Swarm's screen interface, including its interaction buttons.",
+					} },
+				}) do
+					visibilityFolder.AddSwitch(option[1], function(enabled)
+						ultraAntiLag:SetVisibilityOption(option[2], enabled)
+					end, "antilag", option[3], option[4])
+				end
 				detectedFolder.AddLabel("Use this at your own risk")
 				local now2 = nil
 

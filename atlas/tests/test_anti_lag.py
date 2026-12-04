@@ -84,6 +84,7 @@ local function instance(class, name, parent)
     local data = {
         ClassName = class, Name = name, LocalTransparencyModifier = 0,
         Transparency = 0.25, CastShadow = true, Enabled = true, CanTouch = true,
+        CanCollide = false, CanQuery = true, Volume = 0.7,
         Position = 14, Texture = "Token icon", children = {}, signals = {},
         ChildAdded = signal(), ChildRemoved = signal(),
         DescendantAdded = signal(), DescendantRemoving = signal(),
@@ -126,6 +127,9 @@ local function typeof(value)
 end
 
 local workspace = instance("Workspace", "Workspace")
+local localPlayer = instance("Player", "Test Player")
+local playerGui = instance("PlayerGui", "PlayerGui", localPlayer)
+localPlayer.PlayerGui = playerGui
 local gameApi = {}
 local connections = { list = {} }
 function connections:Cancel(key)
@@ -235,6 +239,80 @@ check("A request to enable Ultra can wait while Max Alt stays active", ultraAnti
 ultraAntiLag:Shutdown()
 check("Shutdown drops a pending Ultra request without rebinding visuals", not ultraAntiLag.enabled and not ultraAntiLag.maxAlt
     and token.LocalTransparencyModifier == 0 and not next(connections.list))
+
+local ring = instance("Part", "AreaRing", particles)
+local crosshair = instance("Part", "Crosshair", particles)
+local crosshairIcon = instance("Decal", "Reticle", crosshair)
+local crosshairFX = instance("ParticleEmitter", "Glow", crosshair)
+local bubble = instance("Part", "Bubble", particles)
+local unrelatedFX = instance("ParticleEmitter", "Particles", warningDisk)
+local bssGui = instance("ScreenGui", "ScreenGui", playerGui)
+local otherGui = instance("ScreenGui", "OtherGui", playerGui)
+local tracked = { marks = { [ring] = true }, precise = { [crosshair] = true }, bubbles = { [bubble] = true } }
+ultraAntiLag.tracked = tracked
+local originalPrecision = state.precise
+
+ultraAntiLag:SetVisibilityOption("marks", true)
+local stations = instance("Folder", "Stations", workspace)
+local station = instance("Model", "Mark", stations)
+local sign = instance("Part", "Sign", station)
+local stationIcon = instance("Decal", "FrontDecal", sign)
+check("Marks option covers existing rings and newly loaded station visuals", ring.LocalTransparencyModifier == 1
+    and sign.LocalTransparencyModifier == 1 and stationIcon.LocalTransparencyModifier == 1)
+check("Marks option leaves token, precise target, bubble, UI and unrelated FX visible", token.LocalTransparencyModifier == 0
+    and crosshair.LocalTransparencyModifier == 0 and bubble.LocalTransparencyModifier == 0 and bssGui.Enabled
+    and warningDisk.LocalTransparencyModifier == 0 and unrelatedFX.Enabled and not ultraAntiLag.enabled)
+
+ultraAntiLag:SetVisibilityOption("precise", true)
+ultraAntiLag:SetVisibilityOption("bubbles", true)
+check("Precise and bubble options hide only their selected graphics", crosshair.LocalTransparencyModifier == 1
+    and crosshairIcon.LocalTransparencyModifier == 1 and bubble.LocalTransparencyModifier == 1
+    and warningDisk.LocalTransparencyModifier == 0 and unrelatedFX.Enabled and crosshairFX.Enabled)
+check("Render options preserve physical state, texture IDs, and tracking", ring.Parent == particles and ring.CanQuery
+    and crosshair.Parent == particles and crosshair.CanTouch and crosshair.Position == 14
+    and not bubble.CanCollide and bubble.Transparency == 0.25 and stationIcon.Texture == "Token icon"
+    and ultraAntiLag.tracked == tracked and state.precise == originalPrecision
+    and tracked.marks[ring] and tracked.precise[crosshair] and tracked.bubbles[bubble])
+ultraAntiLag:SetVisibilityOption("marks", false)
+check("Turning marks off restores their visuals without exposing precise targets or bubbles", ring.LocalTransparencyModifier == 0
+    and stationIcon.LocalTransparencyModifier == 0 and crosshair.LocalTransparencyModifier == 1
+    and bubble.LocalTransparencyModifier == 1)
+
+local frogFolder = instance("Folder", "Frogs", workspace)
+local frogBody = instance("Part", "Frog Body", frogFolder)
+local frogSound = instance("Sound", "Call", frogFolder)
+ultraAntiLag:SetVisibilityOption("frogs", true)
+local spawnedFrog = instance("Model", "Frog", particles)
+local spawnedBody = instance("Part", "Frog Body", spawnedFrog)
+check("Frog option recognizes existing and new frogs and mutes their audio", frogBody.LocalTransparencyModifier == 1
+    and frogSound.Volume == 0 and spawnedBody.LocalTransparencyModifier == 1 and spawnedFrog.Parent == particles)
+spawnedFrog.Parent = nil
+check("Removing a frog model restores its stored visuals", spawnedBody.LocalTransparencyModifier == 0)
+ultraAntiLag:SetVisibilityOption("frogs", false)
+check("Turning frogs off restores visibility and audio", frogBody.LocalTransparencyModifier == 0 and frogSound.Volume == 0.7)
+
+ultraAntiLag:SetVisibilityOption("bssui", true)
+check("Hide BSS UI disables the exact game ScreenGui only", not bssGui.Enabled and otherGui.Enabled)
+bssGui.Parent = nil
+local replacementGui = instance("ScreenGui", "ScreenGui", playerGui)
+check("Replacing the game ScreenGui restores the old instance and hides its replacement", bssGui.Enabled
+    and not replacementGui.Enabled and otherGui.Enabled)
+ultraAntiLag:SetVisibilityOption("bssui", false)
+check("Turning Hide BSS UI off restores the replacement GUI", replacementGui.Enabled)
+
+requestUltra(true)
+check("Ultra still hides token graphics and applies its own particle filter", token.LocalTransparencyModifier == 1
+    and not unrelatedFX.Enabled and not crosshairFX.Enabled)
+ultraAntiLag:SetVisibilityOption("precise", false)
+check("Disabling precise graphics hiding leaves Ultra and bubbles alone", crosshair.LocalTransparencyModifier == 0
+    and token.LocalTransparencyModifier == 1 and bubble.LocalTransparencyModifier == 1
+    and not unrelatedFX.Enabled and not crosshairFX.Enabled)
+requestUltra(false)
+check("Turning Ultra off restores its own visuals and preserves the bubble option", token.LocalTransparencyModifier == 0
+    and unrelatedFX.Enabled and crosshairFX.Enabled and bubble.LocalTransparencyModifier == 1)
+ultraAntiLag:Shutdown()
+check("Shutdown restores independent options and disconnects their listeners", bubble.LocalTransparencyModifier == 0
+    and replacementGui.Enabled and not next(connections.list))
 
 if #failures > 0 then error(table.concat(failures, "\n")) end
 print("ANTI_LAG_CHECKS_PASSED", tests)
