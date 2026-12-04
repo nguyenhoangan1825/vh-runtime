@@ -1,10 +1,14 @@
-# Atlas VI5 trong repo của Hoàng Ân
+# Atlas VI5.1 trong repo của Hoàng Ân
 
 Nền: **DarkBotGen/Extra, atlasbss.lua, commit 1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075**, cập nhật lúc 07:37 ngày 01/12/2026 giờ Việt Nam. Commit được xác định khi đối chiếu nhánh chính ngày 04/12/2026.
 
 Nguồn đối chiếu: https://github.com/DarkBotGen/Extra/blob/1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075/atlasbss.lua
 
 Bản này cập nhật Atlas+ thường với Max Alt Anti-Lag, giữ Bloom và PetalPart trong chế độ giảm tải, cùng các thay đổi Precision, Flame Refreshing, Smiley và Coconut Combo của nhánh thường.
+
+## Sửa giao diện trong VI5.1
+
+Các mục và dropdown dùng chiều cao của dòng đang hiện. Mỗi cột cuộn theo danh sách mục của chính nó. Kiểm tra mô phỏng 54 trường hợp, gồm lỗi chồng dòng đã tái hiện trên VI5.
 
 ## Thay đổi UI trong VI5
 
@@ -33,8 +37,8 @@ Bản này cập nhật Atlas+ thường với Max Alt Anti-Lag, giữ Bloom và
 
 ## Hai launcher
 
-- `../atlas.lua`: bản VI5 thường, không có bản vá Resume cũ và không chèn D1.
-- `../atlas-debug.lua`: cùng nền VI5, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
+- `../atlas.lua`: bản VI5.1 thường, không có bản vá Resume cũ và không chèn D1.
+- `../atlas-debug.lua`: cùng nền VI5.1, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
 
 Chạy lại từ một phiên Roblox mới để không còn tác vụ/GUI của bản trước trong phiên.
 

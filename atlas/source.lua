@@ -3156,6 +3156,7 @@ function ui.ReadableRow(source,row,options)
  visual.ZIndex=source.ZIndex+1
  visual.Parent=row
  source.TextTransparency=1
+ source.TextStrokeTransparency=1
  local binding={visual=visual}
  local lastText,lastFont,lastSize,lastWidth,lastHeight
  local observedWidth=row.AbsoluteSize.X
@@ -3222,12 +3223,15 @@ function ui.ReadableRow(source,row,options)
  queue()
  return binding
 end
-function ui.ContentHeight(container,padding)
- local height=padding or 0
- for _,child in ipairs(container:GetChildren())do
-  if child:IsA("GuiObject") and child.Visible then height+=child.Size.Y.Offset end
+function ui.ContentHeight(container, spacing)
+ local height, rows = 0, 0
+ for _, child in ipairs(container:GetChildren()) do
+  if child:IsA("GuiObject") and child.Visible then
+   height += child.Size.Y.Offset
+   rows += 1
+  end
  end
- return height
+ return height + math.max(0, rows - 1) * spacing
 end
 function ui.InlineHelp(row,box,title,description,onLayout)
  local help=Instance.new("TextLabel")
@@ -5381,7 +5385,7 @@ do
 		end
 	end))
 
-	local title = "Atlas+ [VI5]"
+	local title = "Atlas+ [VI5.1]"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -5442,15 +5446,10 @@ do
 	ImageLabel2.Position = UDim2.new(0, 5, 0, 5)
 	ImageLabel2.Size = UDim2.new(0, 12, 0, 12)
 	ImageLabel2.Parent = TextButton
-	local Frame3 = Instance.new("Frame")
-	Frame3.BackgroundTransparency = 1
-	Frame3.BorderSizePixel = 0
-	Frame3.Size = UDim2.new(1, -5, 1, 0)
-	uiParts.tab = Frame3
 	local UIListLayout = Instance.new("UIListLayout")
 	UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	UIListLayout.Padding = UDim.new(0, 5)
-	UIListLayout.Parent = Frame3
+	uiParts.tabLayout = UIListLayout
 	local Frame4 = Instance.new("Frame")
 	Frame4.Name = "Folder"
 	Frame4.BackgroundTransparency = 1
@@ -5484,6 +5483,7 @@ do
 	Frame5.BackgroundTransparency = 1
 	Frame5.BorderSizePixel = 0
 	Frame5.ClipsDescendants = true
+	Frame5.Visible = false
 	Frame5.Position = UDim2.new(0, 0, 0, 21)
 	Frame5.Size = UDim2.new(1, 0, 1, -21)
 	Frame5.Parent = Frame4
@@ -5498,6 +5498,7 @@ do
 	local UIPadding = Instance.new("UIPadding")
 	UIPadding.Name = "UIPadding"
 	UIPadding.PaddingTop = UDim.new(0, 12)
+	UIPadding.PaddingBottom = UDim.new(0, 8)
 	UIPadding.PaddingLeft = UDim.new(0, 10)
 	UIPadding.Parent = Frame5
 	local Frame6 = Instance.new("Frame")
@@ -5637,7 +5638,8 @@ do
 		Frame9.BackgroundColor3 = color_4
 		Frame9.BorderSizePixel = 0
 		Frame9.Position = UDim2.new(0, 0, 0, 24)
-		Frame9.Size = UDim2.new(1, 0, 1, -20)
+		Frame9.Size = UDim2.new(1, 0, 1, -24)
+		Frame9.Visible = false
 		Frame9.Parent = Frame8
 		local UICorner6 = Instance.new("UICorner")
 		UICorner6.Name = "UICorner"
@@ -6218,7 +6220,7 @@ do
 		ScrollingFrame2.ScrollBarThickness = 5
 		ScrollingFrame2.ScrollBarImageTransparency = 1
 		ScrollingFrame2.ScrollingDirection = Enum.ScrollingDirection.Y
-		ScrollingFrame2.VerticalScrollBarInset = Enum.ScrollBarInset.None
+		ScrollingFrame2.VerticalScrollBarInset = Enum.ScrollBarInset.Always
 		ScrollingFrame2.Position = UDim2.new(0, 95, 0, 30)
 		ScrollingFrame2.Size = UDim2.new(1, -95, 1, -30)
 		uiParts[tabName] = ScrollingFrame2
@@ -6227,10 +6229,8 @@ do
 		UIPadding3.Parent = ScrollingFrame2
 		local tabApi = {}
 		local ScrollingFrame3 = nil
-		local clone2 = nil
-		local clone3 = uiParts.tab:Clone()
+		uiParts.tabLayout:Clone().Parent = ScrollingFrame2
 		ui.PrepareTab(ScrollingFrame2,ImageLabel)
-  clone3.Parent = ScrollingFrame2
 
 		if not (not isDesktop or not twoColumn) then
 			ScrollingFrame3 = Instance.new("ScrollingFrame")
@@ -6242,7 +6242,7 @@ do
 			ScrollingFrame3.ScrollBarThickness = 5
 			ScrollingFrame3.ScrollBarImageTransparency = 1
 			ScrollingFrame3.ScrollingDirection = Enum.ScrollingDirection.Y
-			ScrollingFrame3.VerticalScrollBarInset = Enum.ScrollBarInset.None
+			ScrollingFrame3.VerticalScrollBarInset = Enum.ScrollBarInset.Always
 			ScrollingFrame3.Position = UDim2.new(0.5, 47.5, 0, 30)
 			ScrollingFrame2.Size = UDim2.new(0.5, -47.5, 1, -30)
 			ScrollingFrame3.Size = ScrollingFrame2.Size
@@ -6250,8 +6250,7 @@ do
 			local UIPadding4 = Instance.new("UIPadding")
 			UIPadding4.PaddingBottom = UDim.new(0, 5)
 			UIPadding4.Parent = ScrollingFrame3
-			clone2 = uiParts.tab:Clone()
-			clone2.Parent = ScrollingFrame3
+			uiParts.tabLayout:Clone().Parent = ScrollingFrame3
 			uiParts[tabName .. "2"] = ScrollingFrame3
 		end
 
@@ -6298,14 +6297,32 @@ do
 
 		tabApi.AddFolder = function(folderName, useRightColumn)
 			local folderApi = {}
-   local folderHeaderHeight=23
-			local v76 = false
-			local dropdowns = {}
-			local openDropdownBoxes = {}
-			local v79 = nil
+			local folderOpen = false
 			local clone4 = uiParts.folder:Clone()
 			local textButton = clone4.TextButton
 			local box = clone4.Box
+			local folderLayout = box:FindFirstChildOfClass("UIListLayout")
+			local padding = box.UIPadding
+
+			-- Keep one writer for the folder height so later text reflows cannot be overwritten by a tween.
+			folderApi.Refresh = function()
+				if not clone4.Parent then return end
+				local height = textButton.Size.Y.Offset
+				if folderOpen then
+					height = box.Position.Y.Offset + padding.PaddingTop.Offset + padding.PaddingBottom.Offset
+						+ ui.ContentHeight(box, folderLayout.Padding.Offset)
+				end
+				if clone4.Size.Y.Offset ~= height then
+					clone4.Size = UDim2.new(1, 0, 0, height)
+				end
+			end
+
+			local function requestFolderLayout()
+				ui.QueueLayout(folderApi, folderApi.Refresh)
+			end
+			box.ChildAdded:Connect(requestFolderLayout)
+			box.ChildRemoved:Connect(requestFolderLayout)
+			folderLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(requestFolderLayout)
 
 			if _G.background then
 				clone4.BackgroundColor3 = color_2
@@ -6318,7 +6335,7 @@ do
 			end
 
 			textButton.Text = "   " .. folderName
-			clone4.Parent = isDesktop and useRightColumn and clone2 or clone3
+			clone4.Parent = isDesktop and useRightColumn and ScrollingFrame3 or ScrollingFrame2
 
 			folderApi.AddHorizontalAlignment = function(n)
 				local H = uiParts.ha:Clone()
@@ -6335,7 +6352,7 @@ do
 				L.Text = n
 				L.Size = UDim2.new(1, 0, 0, 17)
 				L.Parent = box
-    ui.ReadableRow(L,L,{minHeight=17,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+    ui.ReadableRow(L,L,{minHeight=17,onLayout=requestFolderLayout})
 				table.insert(fieldClones, { n, clone })
 				return L
 			end
@@ -6351,7 +6368,7 @@ do
 				clone5.Text = text
 				clone5.Parent = box
     ui.ClampRowWidth(clone5,box,width or 91)
-    ui.ReadableRow(clone5,clone5,{left=5,right=5,minHeight=22,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+    ui.ReadableRow(clone5,clone5,{left=5,right=5,minHeight=22,onLayout=requestFolderLayout})
 
 				clone5.MouseButton1Click:Connect(function()
 					threadCount += 1
@@ -6387,9 +6404,9 @@ do
 
     local helpText=options and options.Tooltip or ui.viHelp[text]
     switch.Position=UDim2.new(0,0,.5,-10)
-    ui.ReadableRow(title2,clone5,{left=25,right=helpText and 34 or 5,minHeight=25,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+    ui.ReadableRow(title2,clone5,{left=25,right=helpText and 34 or 5,minHeight=25,onLayout=requestFolderLayout})
     if helpText then
-     ui.InlineHelp(clone5,box,text,helpText,function()if folderApi.Refresh then folderApi.Refresh()end end)
+     ui.InlineHelp(clone5,box,text,helpText,requestFolderLayout)
     end
 
 				local isOn = false
@@ -6481,7 +6498,10 @@ do
 				end
 
 				switchApi.SetVisible = function(visible2)
-					clone5.Visible = visible2
+					if clone5.Visible ~= visible2 then
+						clone5.Visible = visible2
+						requestFolderLayout()
+					end
 				end
 
 				table.insert(fieldClones, { text, clone })
@@ -6501,7 +6521,7 @@ do
     hint.Text=placeholderText
     hint.Size=UDim2.new(1,-12,0,17)
     hint.Parent=box
-    ui.ReadableRow(hint,hint,{minHeight=17,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+    ui.ReadableRow(hint,hint,{minHeight=17,onLayout=requestFolderLayout})
     textBox.PlaceholderText = ui.VI(placeholderText)
 				clone5.Parent = box
     if options and options.Size then ui.ClampRowWidth(clone5,box,options.Size)end
@@ -6544,7 +6564,6 @@ do
 
 			folderApi.AddDropdown = function(dropdownTitle, items, itemsAreKeyed, callback, configSource, configKey, options)
 				local isOpen = false
-    local headerHeight=22
 				local selected = {}
 				local dropdownApi = {}
 				local clone5 = uiParts.dropdown:Clone()
@@ -6559,14 +6578,39 @@ do
 				local indicator = textButton2.Indicator
 				textButton2.Text = "   " .. dropdownTitle
 				clone5.Parent = box
-    ui.ClampRowWidth(clone5,box,options and options.Width or 200)
-    ui.ReadableRow(textButton2,textButton2,{left=8,right=28,minHeight=22,onHeight=function(h)
-     headerHeight=h
-     box2.Position=UDim2.new(0,0,0,h+4)
-     box2.Size=UDim2.new(1,0,1,-h)
-     local body=isOpen and math.min(160,ui.ContentHeight(objects,5)) or 0
-     if clone5.Size.Y.Offset~=h+body then clone5.Size=UDim2.new(clone5.Size.X.Scale,clone5.Size.X.Offset,0,h+body)end
-    end,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+				local function refreshDropdown()
+					if not clone5.Parent then return end
+					local headerHeight = textButton2.Size.Y.Offset
+					local contentHeight = isOpen and ui.ContentHeight(objects, 0) or 0
+					local bodyTop = headerHeight + 4
+					local totalHeight = contentHeight > 0 and bodyTop + math.min(160, contentHeight) or headerHeight
+					box2.Visible = contentHeight > 0
+					if box2.Position.Y.Offset ~= bodyTop then
+						box2.Position = UDim2.fromOffset(0, bodyTop)
+						box2.Size = UDim2.new(1, 0, 1, -bodyTop)
+					end
+					if objects.CanvasSize.Y.Offset ~= contentHeight then
+						objects.CanvasSize = UDim2.fromOffset(0, contentHeight)
+					end
+					local size = clone5.Size
+					if size.Y.Offset ~= totalHeight then
+						clone5.Size = UDim2.new(size.X.Scale, size.X.Offset, 0, totalHeight)
+						requestFolderLayout()
+					end
+				end
+
+				local function requestDropdownLayout()
+					if isOpen then ui.QueueLayout(dropdownApi, refreshDropdown) end
+				end
+
+				local optionLayout = objects:FindFirstChildOfClass("UIListLayout")
+				optionLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(requestDropdownLayout)
+				objects.ChildAdded:Connect(requestDropdownLayout)
+				objects.ChildRemoved:Connect(requestDropdownLayout)
+				ui.ClampRowWidth(clone5, box, options and options.Width or 200)
+				ui.ReadableRow(textButton2, textButton2, {
+					left = 8, right = 28, minHeight = 22, onHeight = refreshDropdown,
+				})
 
 				local blacklist = options and options.Blacklist
 				local multiple = options and options.Multiple
@@ -6676,7 +6720,7 @@ do
 					TextButton3.TextXAlignment = Enum.TextXAlignment.Left
 					TextButton3.Size = UDim2.new(1, 0, 0, 20)
 					TextButton3.Parent = objects
-     ui.ReadableRow(TextButton3,TextButton3,{left=(field or planter) and 25 or 7,right=8,minHeight=20,onLayout=function()if isOpen then dropdownApi.Toggle(true)end end})
+     ui.ReadableRow(TextButton3,TextButton3,{left=(field or planter) and 25 or 7,right=8,minHeight=20,onLayout=requestDropdownLayout})
 					TextButton3.ZIndex = 2
 					local UICorner7 = Instance.new("UICorner")
 					UICorner7.Name = "UICorner"
@@ -6697,28 +6741,7 @@ do
 								textButton2.Text = "   " .. dropdownTitle .. ": " .. itemName
 							end
 
-							isOpen = false
-							objects.CanvasSize = UDim2.new()
-							TweenService:Create(clone5, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(0, math.min(options and options.Width or 200,math.max(60,box.AbsoluteSize.X-12)), 0, headerHeight) }):Play()
-							TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Rotation = isOpen and 90 or -90 }):Play()
-
-							if not isOpen then
-								if not isOpen then
-									openDropdownBoxes[objects] = nil
-								end
-							else
-								openDropdownBoxes[objects] = true
-							end
-
-							box2.Size = UDim2.new(1, 0, 1, -(headerHeight+(isOpen and 5 or 0)))
-							local totalHeight = 0
-
-							for k in pairs(openDropdownBoxes) do
-								local contentHeight = ui.ContentHeight(k,5)
-								totalHeight += contentHeight > 160 and 160 or contentHeight
-							end
-
-							TweenService:Create(clone4, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(1, 0, 0, v79 + totalHeight) }):Play()
+							dropdownApi.Toggle(false)
 							local previousValue = nil
 
 							if configTable then
@@ -6789,51 +6812,21 @@ do
 				end
 
 				dropdownApi.SetVisible = function(visible2)
-					clone5.Visible = visible2
+					if clone5.Visible ~= visible2 then
+						clone5.Visible = visible2
+						requestFolderLayout()
+					end
 				end
 
 				dropdownApi.Toggle = function(open)
-					if #objects:GetChildren() - 2 > 0 then
+					if open and #objects:GetChildren() <= 2 then return end
+					if isOpen ~= open then
 						isOpen = open
-						local contentHeight = 0
-
-						if not isOpen then
-							objects.CanvasSize = UDim2.new()
-						else
-							contentHeight = ui.ContentHeight(objects,5)
-
-							if contentHeight > 160 then
-								objects.CanvasSize = UDim2.fromOffset(0, contentHeight)
-								contentHeight = 160
-							end
-						end
-
-						TweenService:Create(clone5, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(0, math.min(options and options.Width or 200,math.max(60,box.AbsoluteSize.X-12)), 0, contentHeight + headerHeight) }):Play()
-						TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Rotation = isOpen and 90 or -90 }):Play()
-
-						if not isOpen then
-							if not isOpen then
-								openDropdownBoxes[objects] = nil
-							end
-						else
-							openDropdownBoxes[objects] = true
-						end
-
-						local totalHeight = 0
-
-						for k in pairs(openDropdownBoxes) do
-							local itemHeight = ui.ContentHeight(k,5)
-
-							if itemHeight > 160 then
-								itemHeight = 160
-							end
-
-							totalHeight += itemHeight
-						end
-
-						box2.Size = UDim2.new(1, 0, 1, -(headerHeight+(isOpen and 5 or 0)))
-						TweenService:Create(clone4, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(1, 0, 0, v79 + totalHeight) }):Play()
+						TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
+							Rotation = open and 90 or -90,
+						}):Play()
 					end
+					refreshDropdown()
 				end
 
 				textButton2.MouseButton1Click:Connect(function()
@@ -6992,7 +6985,6 @@ do
 					end
 				end)
 
-				dropdowns[dropdownApi] = true
 				table.insert(fieldClones, { dropdownTitle, clone })
 				return dropdownApi
 			end
@@ -7017,11 +7009,12 @@ do
 					title2.Position = UDim2.new(0, 0, 0.5, -10)
 				end
 
-    ui.ReadableRow(title2,clone5,{left=7,right=52,minHeight=22,onLayout=function()if folderApi.RequestRefresh then folderApi.RequestRefresh()end end})
+    ui.ReadableRow(title2,clone5,{left=7,right=52,minHeight=22,onLayout=requestFolderLayout})
 				local function v90(v91)
 					local v92 = math.clamp(v91.Position.X - clone5.AbsolutePosition.X, 0, clone5.AbsoluteSize.X)
-					local v93 = minValue + v92 / clone5.AbsoluteSize.X * (maxValue - minValue)
-					TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(0, v92, 1, 0) }):Play()
+					local progress = v92 / clone5.AbsoluteSize.X
+					local v93 = minValue + progress * (maxValue - minValue)
+					TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.fromScale(progress, 1) }):Play()
 					local text = decimal and math.round(v93 * 10) / 10 or math.floor(v93)
 					value.Text = text
 					configTable[configKey] = text
@@ -7043,10 +7036,9 @@ do
 				end)
 
 				sliderApi.Set = function(newValue)
-					local maxWidth = isDesktop and twoColumn and ImageLabel.AbsoluteSize.X * 0.5 - 47 - 5 - 10 - 15
-					maxWidth = maxWidth or ImageLabel.AbsoluteSize.X - 95 - 5 - 10 - 15
 					local clampedValue = math.clamp(tonumber(newValue) or 0, minValue, maxValue)
-					TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(0, (clampedValue - minValue) / (maxValue - minValue) * maxWidth, 1, 0) }):Play()
+					local progress = (clampedValue - minValue) / (maxValue - minValue)
+					TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.fromScale(progress, 1) }):Play()
 					local text = decimal and math.round(clampedValue * 10) / 10 or math.floor(clampedValue)
 					value.Text = text
 					configTable[configKey] = text
@@ -7060,7 +7052,10 @@ do
 				end
 
 				sliderApi.SetVisible = function(visible2)
-					clone5.Visible = visible2
+					if clone5.Visible ~= visible2 then
+						clone5.Visible = visible2
+						requestFolderLayout()
+					end
 				end
 
 				sliderApi.SetTitle = function(newTitle)
@@ -7084,6 +7079,7 @@ do
 				P.Size = UDim2.new(0, o, 0, 20)
 				P.Text = n
 				P.Parent = box
+				ui.ReadableRow(P, P, {left = 5, right = 5, minHeight = 22, onLayout = requestFolderLayout})
 
 				P.MouseButton1Click:Connect(function()
 					ui.Modal(Z, y, p)
@@ -7096,6 +7092,7 @@ do
 				H.Size = UDim2.new(0, 130, 0, 20)
 				H.Text = "Configure Amulet"
 				H.Parent = box
+				ui.ReadableRow(H, H, {left = 5, right = 5, minHeight = 22, onLayout = requestFolderLayout})
 
 				H.MouseButton1Click:Connect(function()
 					ui.AmuletModal(n, y, o)
@@ -7114,6 +7111,7 @@ do
 				TextButton3.TextSize = 13
 				TextButton3.Size = UDim2.new(0, 110, 0, 20)
 				TextButton3.Parent = box
+				ui.ReadableRow(TextButton3, TextButton3, {left = 5, right = 5, minHeight = 22, onLayout = requestFolderLayout})
 				local UICorner7 = Instance.new("UICorner")
 				UICorner7.Name = "UICorner"
 				UICorner7.CornerRadius = UDim.new(0, 4)
@@ -7292,71 +7290,36 @@ do
 				table.insert(fieldClones, { text, clone })
 			end
 
-			folderApi.Toggle = function(visible2, v80)
-				if not (not v80 or isDesktop) then
-					return
+			folderApi.Toggle = function(visible2, desktopOnly)
+				if desktopOnly and not isDesktop then return end
+				if folderOpen ~= visible2 then
+					folderOpen = visible2
+					clone4.Frame.Visible = visible2
+					box.Visible = visible2
+					box.BackgroundTransparency = visible2 and 0.96 or 1
+					TweenService:Create(textButton.Indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
+						Rotation = visible2 and 90 or 180,
+					}):Play()
 				end
-				local measuredHeight = folderHeaderHeight+14
-
-				for _, child in ipairs(box:GetChildren()) do
-					if child.ClassName ~= "UIPadding" then
-						if child.ClassName ~= "UIListLayout" then
-							if child.ClassName ~= "UICorner" then
-								if child.Visible then
-									measuredHeight += child.Size.Y.Offset + 4
-								end
-							end
-						end
-					end
-				end
-
-				if not v79 then
-					v79 = measuredHeight
-				end
-
-				clone4.Frame.Visible = visible2
-				box.BackgroundTransparency = visible2 and 0.96 or 1
-				box.ClipsDescendants = not visible2
-				v76 = visible2
-				TweenService:Create(clone4, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = visible2 and UDim2.new(1, 0, 0, measuredHeight) or UDim2.new(1, 0, 0, folderHeaderHeight) }):Play()
-				TweenService:Create(textButton.Indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Rotation = visible2 and 90 or 180 }):Play()
+				folderApi.Refresh()
 			end
-
-			folderApi.Refresh = function()
-    local total,base=folderHeaderHeight+14,folderHeaderHeight+14
-    for _,child in ipairs(box:GetChildren())do
-     if child:IsA("GuiObject") and child.Visible then
-      total+=child.Size.Y.Offset+4
-      local header=child.Name=="Dropdown" and child:FindFirstChild("TextButton")
-      base+=(header and header.Size.Y.Offset or child.Size.Y.Offset)+4
-     end
-    end
-    v79=base
-    local height=v76 and total or folderHeaderHeight
-    if math.abs(clone4.Size.Y.Offset-height)>.5 then clone4.Size=UDim2.new(1,0,0,height)end
-   end
-   local function refreshFolder()if clone4.Parent then folderApi.Refresh()end end
-   folderApi.RequestRefresh=function()ui.QueueLayout(folderApi,refreshFolder)end
-   local folderLayout=box:FindFirstChildOfClass("UIListLayout")
-   if folderLayout then
-    local listener=folderLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-     folderApi.RequestRefresh()
-    end)
-    clone4.Destroying:Connect(function()listener:Disconnect()end)
-   end
 
 			folderApi.SetVisible = function(visible2)
 				clone4.Visible = visible2
 			end
 
-			ui.ReadableRow(textButton,textButton,{left=8,right=28,minHeight=23,onHeight=function(h)
-    folderHeaderHeight=h
-    box.Position=UDim2.new(0,0,0,h-2)
-    box.Size=UDim2.new(1,0,1,-h+2)
-    clone4.Frame.Position=UDim2.new(0,0,0,h-5)
-   end,onLayout=function()folderApi.RequestRefresh()end})
-   textButton.MouseButton1Click:Connect(function()
-				folderApi.Toggle(not v76)
+			ui.ReadableRow(textButton, textButton, {
+				left = 8, right = 28, minHeight = 23,
+				onHeight = function(height)
+					local bodyTop = height - 2
+					box.Position = UDim2.fromOffset(0, bodyTop)
+					box.Size = UDim2.new(1, 0, 1, -bodyTop)
+					clone4.Frame.Position = UDim2.fromOffset(0, height - 5)
+				end,
+				onLayout = requestFolderLayout,
+			})
+			textButton.MouseButton1Click:Connect(function()
+				folderApi.Toggle(not folderOpen)
 			end)
 
 			table.insert(fieldClones, { folderName, clone })
