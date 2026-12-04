@@ -1,11 +1,11 @@
 -- Atlas+: source hosted and pinned in nguyenhoangan1825/vh-runtime.
 -- Full editable source: atlas/source.lua; provenance: atlas/ORIGIN.md.
 -- Config folder: atlas-test/. Diagnostic variant adds observation-only logs.
-local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/5477a3b2694e69797495f6d55baee7ec41eaa1c3/atlas/source.lua"
-local EXPECTED_BYTES = 2794080
-local EXPECTED_ADLER = 3678867976
-local PATCHED_ADLER = 1460065358
-local TAG = "[Atlas VI5.1 D1] "
+local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/bfb2f021f802d85c29a4029846875fba1dfec4aa/atlas/source.lua"
+local EXPECTED_BYTES = 2796233
+local EXPECTED_ADLER = 488572770
+local PATCHED_ADLER = 1341704618
+local TAG = "[Atlas VI5.2 D1] "
 local env = getgenv and getgenv() or _G
 local function fail(message) error(TAG .. tostring(message), 0) end
 local function log(message) print(TAG .. tostring(message)) end
@@ -31,7 +31,7 @@ local function patchSource(source)
  end
  source=replaceLiteral(source,[====[local connections = { list = {}, closed = false }]====],[====[local connections = { list = {}, closed = false }
 local farmDiagnostic = {
- build="VI5.1-D1-20261204", phases=setmetatable({}, {__mode="k"}),
+ build="VI5.2-D1-20261204", phases=setmetatable({}, {__mode="k"}),
  pending=setmetatable({}, {__mode="k"}), lastWrite=0,
 }
 function farmDiagnostic:Mark(name)
@@ -187,7 +187,7 @@ end
  source=replaceLiteral(source,[====[		killMondo(nil,nil,nil,true)]====],[====[		farmDiagnostic:Mark("Mondo Priority: fight/loot")
 		killMondo(nil,nil,nil,true)]====],1)
  source=replaceLiteral(source,[====[	local runtimeMemoryLabel = Home.AddLabel("Client Lua heap: measuring...")]====],[====[ local runtimeMemoryLabel = Home.AddLabel("Client Lua heap: measuring...")
- Home.AddLabel("Build: VI5.1-D1-20261204 (logging only)")
+ Home.AddLabel("Build: VI5.2-D1-20261204 (logging only)")
  local diagnosticLabel=Home.AddLabel("Farm: starting")
  Home.AddButton("Copy Stuck Report",function()
   local text=farmDiagnostic:Text()
@@ -204,7 +204,7 @@ end
  source=replaceLiteral(source,[====[	if _G.atlas == ScreenGui then _G.atlas = nil end
 ]====],[====[	if _G.atlas == ScreenGui then _G.atlas = nil;_G.__AtlasGetDiagnostic=nil end
 ]====],1)
- source=replaceLiteral(source,[====[local title = "Atlas+ [VI5.1]"]====],[====[local title = "Atlas+ [VI5.1 D1]"]====],1)
+ source=replaceLiteral(source,[====[local title = "Atlas+ [VI5.2]"]====],[====[local title = "Atlas+ [VI5.2 D1]"]====],1)
  if checksum(source)~=PATCHED_ADLER then fail("Patched source checksum mismatch.")end
  return source
 end
