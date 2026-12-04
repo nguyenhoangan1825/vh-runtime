@@ -1,10 +1,14 @@
-# Atlas+ 5.3 trong repo của Hoàng Ân
+# Atlas+ 5.4 trong repo của Hoàng Ân
 
 Nền: **DarkBotGen/Extra, atlasbss.lua, commit 1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075**, cập nhật lúc 07:37 ngày 01/12/2026 giờ Việt Nam. Commit được xác định khi đối chiếu nhánh chính ngày 04/12/2026.
 
 Nguồn đối chiếu: https://github.com/DarkBotGen/Extra/blob/1bcc66d5c25fa7eeaf0735bc51bd06016eb2a075/atlasbss.lua
 
 Bản này cập nhật Atlas+ thường với Max Alt Anti-Lag, giữ Bloom và PetalPart trong chế độ giảm tải, cùng các thay đổi Precision, Flame Refreshing, Smiley và Coconut Combo của nhánh thường.
+
+## Đổi thứ tự Prioritization trong Atlas+ 5.4
+
+Trong **Prioritization**, chọn nhóm ở **Target** rồi nhập hạng từ 1 đến 18. Ô dán thứ tự nhận đủ 18 tên nhóm cách nhau bằng dấu phẩy. Thay đổi hợp lệ bật **Use Custom Order** và lưu vào preset đang dùng. Bản này đã kiểm tra 63 trường hợp giao diện mô phỏng.
 
 ## Tùy chọn Anti-Lag riêng trong Atlas+ 5.3
 
@@ -45,8 +49,8 @@ Các mục và dropdown dùng chiều cao của dòng đang hiện. Mỗi cột 
 
 ## Hai launcher
 
-- `../atlas.lua`: bản Atlas+ 5.3 thường, không có bản vá Resume cũ và không chèn D1.
-- `../atlas-debug.lua`: cùng nền Atlas+ 5.3, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
+- `../atlas.lua`: bản Atlas+ 5.4 thường, không có bản vá Resume cũ và không chèn D1.
+- `../atlas-debug.lua`: cùng nền Atlas+ 5.4, chỉ thêm log quan sát D1 và nút Chép log khi bị đứng. Không thay cách Stop/Resume hay tự khởi động lại tác vụ.
 
 Chạy lại từ một phiên Roblox mới để không còn tác vụ/GUI của bản trước trong phiên.
 

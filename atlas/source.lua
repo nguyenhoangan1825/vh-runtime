@@ -3083,6 +3083,8 @@ do
 local ui=ui -- Keep pending UI callbacks safe if the upstream shutdown clears its ui variable.
 ui.viDictionary = {
  ["Hides token and balloon visuals and reduces effects. Token and balloon tracking still runs. Ultra resumes when Max Alt is turned off."]="Ẩn hình token, bóng và giảm hiệu ứng. Farm token và farm dưới bóng vẫn chạy. Ultra tự bật lại khi tắt Max Alt nếu ô Ultra còn tick.",
+ ["Rank (1-18)"]="Nhập hạng (1–18)",
+ ["Paste Order (comma-separated)"]="Dán thứ tự các nhóm, cách nhau bằng dấu phẩy",
  ["Extra Anti-Lag"]="Anti-Lag tùy chỉnh",
  ["Hide Mark Visuals"]="Ẩn hình vòng mark",
  ["Hide Precise Target Visuals"]="Ẩn hình dấu ngắm Precise",
@@ -5554,7 +5556,7 @@ do
 		end
 	end))
 
-	local title = "Atlas+ 5.3"
+	local title = "Atlas+ 5.4"
 	local uicolor = _G.uicolor and _G.uicolor or Color3.fromRGB(41, 74, 122)
 	local isDesktop = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 
@@ -6696,18 +6698,19 @@ do
     if options and options.Size then ui.ClampRowWidth(clone5,box,options.Size)end
 
 				textBox.FocusLost:Connect(function()
+					local accepted
 					if not options or not options.Number then
-						callback(textBox.Text)
+						accepted = callback(textBox.Text)
 					else
 						local numberValue = tonumber(textBox.Text)
 						if not numberValue then
 							textBox.Text = ""
 							return
 						end
-						callback(numberValue)
+						accepted = callback(numberValue)
 					end
 
-					if not (not options or not options.Clear) then
+					if options and (options.Clear or (options.ClearOnSuccess and accepted == true)) then
 						textBox.Text = ""
 					end
 				end)
@@ -50019,16 +50022,42 @@ function gatheringPriorities:RefreshMenu()
 	end
 end
 
+function gatheringPriorities:ApplyOrder(order)
+	local settings = cfg.prioritization
+	settings.order = order
+	if self.enabledSwitch and not settings.enabled then
+		self.enabledSwitch.Set(true)
+	else
+		settings.enabled = true
+		self:RefreshMenu()
+		saveConfig()
+	end
+end
+
 function gatheringPriorities:Move(category, targetIndex)
 	self:Rebuild()
 	local index = self.rank[category]
 	if not index then return end
-	table.remove(cfg.prioritization.order, index)
-	table.insert(cfg.prioritization.order, math.clamp(targetIndex, 1, #self.defaults), category)
-	cfg.prioritization.enabled = true
-	if self.enabledSwitch then self.enabledSwitch.Set(true) end
-	self:RefreshMenu()
-	saveConfig()
+	local order = table.clone(cfg.prioritization.order)
+	table.remove(order, index)
+	table.insert(order, math.clamp(targetIndex, 1, #self.defaults), category)
+	self:ApplyOrder(order)
+end
+
+function gatheringPriorities:ParseOrder(text)
+	local known, seen, order = {}, {}, {}
+	for _, name in ipairs(self.defaults) do
+		known[string.lower(name)] = name
+	end
+	for raw in string.gmatch(text .. ",", "([^,]*),") do
+		local key = string.match(raw, "^%s*(.-)%s*$")
+		local name = known[string.lower(key)]
+		if not name or seen[name] then return nil end
+		seen[name] = true
+		order[#order + 1] = name
+	end
+	if #order == #self.defaults then return order end
+	return nil
 end
 
 function gatheringPriorities:BuildMenu(tab)
@@ -50043,14 +50072,33 @@ function gatheringPriorities:BuildMenu(tab)
 	local chosen = cfg.prioritization.order[1]
 	local chooser = edit.AddDropdown("Target", self.defaults, nil, function(value) chosen = value end)
 	chooser.SetValue(chosen)
+	edit.AddTextBox("Rank (1-18)", function(text)
+		local digits = string.match(text, "^%s*(%d+)%s*$")
+		local rank = digits and tonumber(digits)
+		if not rank or rank < 1 or rank > #self.defaults then
+			if string.find(text, "%S") then
+				ui.Notify("Xếp ưu tiên", "Nhập số nguyên từ 1 đến " .. #self.defaults .. ".")
+			end
+			return false
+		end
+		self:Move(chosen, rank)
+		return true
+	end, nil, nil, { ClearOnSuccess = true })
+	edit.AddTextBox("Paste Order (comma-separated)", function(text)
+		if not string.find(text, "%S") then return false end
+		local order = self:ParseOrder(text)
+		if not order then
+			ui.Notify("Xếp ưu tiên", "Dùng đủ " .. #self.defaults .. " tên nhóm trong bảng, cách nhau bằng dấu phẩy và mỗi tên chỉ xuất hiện một lần.")
+			return false
+		end
+		self:ApplyOrder(order)
+		return true
+	end, nil, nil, { ClearOnSuccess = true })
 	edit.AddButton("Make #1", function() self:Move(chosen, 1) end)
 	edit.AddButton("Move Up", function() self:Move(chosen, (self.rank[chosen] or 1) - 1) end)
 	edit.AddButton("Move Down", function() self:Move(chosen, (self.rank[chosen] or 1) + 1) end)
 	edit.AddButton("Reset: Petals First", function()
-		cfg.prioritization.order = table.clone(self.defaults)
-		self.enabledSwitch.Set(true)
-		self:RefreshMenu()
-		saveConfig()
+		self:ApplyOrder(table.clone(self.defaults))
 	end, 180)
 	edit.Toggle(true, true)
 	local list = tab.AddFolder("Gathering Order", true)

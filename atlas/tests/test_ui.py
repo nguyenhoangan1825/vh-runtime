@@ -250,6 +250,16 @@ navigation = source[a:b]
 a = source.index('\n', source.index('ImageLabel2.Parent = TextButton', source.index('uiParts.tabbutton =')))
 b = source.index('\n\tdo\n\t\tlocal Frame8 = Instance.new("Frame")\n\t\tFrame8.Name = "Modal"', a)
 templates = source[a:b]
+def extract(first, after):
+    start = source.index(first)
+    return source[start:source.index(after, start)]
+
+
+priority_methods = "\nlocal gatheringPriorities = {}\n" + "\n".join((
+    extract("gatheringPriorities.defaults = {", "gatheringPriorities.flags = {"),
+    extract("function gatheringPriorities:Rebuild()", "function gatheringPriorities:Allowed("),
+    extract("function gatheringPriorities:RefreshMenu()", "function gatheringPriorities:PrecisionReady()"),
+))
 nav_setup = r'''
 do
 Enum.AutomaticSize = {Y = "Y"}
@@ -294,6 +304,7 @@ local threadCount = 0
 threads.Add = function(_, _, callback) task.defer(callback) end
 task.wait = function() end
 local saveCount = 0
+local cfg = {prioritization = {enabled = false, order = {"Bubbles", "Bubbles", "Old Group", "Token Links"}}}
 local function saveConfig() saveCount += 1 end
 uiParts.tabbutton = Instance.new("TextButton")
 uiParts.tabbutton.Size = UDim2.fromOffset(90, 23)
@@ -439,6 +450,94 @@ check("Mobile keeps a single column and honours desktop-only open", farmFrame.Pa
 farmFrame.TextButton.MouseButton1Click:Fire()
 flush()
 check("Mobile can still expand with enough room for the final row", farmFrame.Box.Visible and lastRowEnd(farmFrame) <= farmFrame.Size.Y.Offset)
+
+isDesktop = true
+local notices = 0
+ui.Notify = function() notices += 1 end
+gatheringPriorities:BuildMenu(ui.AddTab("Order Editor", "", true, false))
+flush()
+local order = cfg.prioritization
+check("Opening the priority editor salvages a legacy partial order", #order.order == 18
+ and order.order[1] == "Bubbles" and order.order[2] == "Token Links" and not order.enabled)
+local editor = uiParts["Order Editor"].Folder.Box
+local function priorityInput(placeholder)
+ for _, row in ipairs(editor:GetChildren()) do
+  local control = row:FindFirstChildOfClass("TextBox")
+  if control and control.PlaceholderText == ui.VI(placeholder) then return control end
+ end
+ error("Missing priority input " .. placeholder)
+end
+local rankInput = priorityInput("Rank (1-18)")
+local pasteInput = priorityInput("Paste Order (comma-separated)")
+local options = editor.Dropdown.Box.Objects
+for _, option in ipairs(options:GetChildren()) do
+ if option.Text == "   Priority Tokens" then option.MouseButton1Click:Fire() end
+end
+local saves = saveCount
+rankInput.Text = " 2 "
+rankInput.FocusLost:Fire(true)
+flush()
+check("Entering a rank moves the selected group and activates Custom Order with one save",
+ order.order[1] == "Bubbles" and order.order[2] == "Priority Tokens" and order.order[3] == "Token Links"
+ and order.enabled and saveCount == saves + 1 and rankInput.Text == "")
+check("The rank update refreshes the displayed order", gatheringPriorities.orderLabels[2].Text == "2. Priority Tokens")
+
+local snapshot = order.order
+saves = saveCount
+for _, invalid in ipairs({"0", "19", "2.5"}) do
+ rankInput.Text = invalid
+ rankInput.FocusLost:Fire(true)
+ assert(rankInput.Text == invalid, "Invalid rank should stay in the box for editing")
+end
+check("Invalid ranks warn and preserve the current order", notices == 3 and order.order == snapshot and saveCount == saves)
+
+local missing = table.concat(order.order, ", ", 1, 17)
+local duplicate = missing .. ", " .. order.order[1]
+local unknown = missing .. ", Unknown Group"
+for _, invalid in ipairs({missing, duplicate, unknown}) do
+ pasteInput.Text = invalid
+ pasteInput.FocusLost:Fire(true)
+ assert(pasteInput.Text == invalid, "Invalid paste should stay in the box for editing")
+end
+check("Missing, duplicate and unknown group names leave the order and preset unchanged",
+ notices == 6 and order.order == snapshot and saveCount == saves)
+
+local wanted = {}
+local input = {}
+for index = #gatheringPriorities.defaults, 1, -1 do
+ local name = gatheringPriorities.defaults[index]
+ table.insert(wanted, name)
+ table.insert(input, string.lower(name))
+end
+pasteInput.Text = " " .. table.concat(input, ", ") .. " "
+pasteInput.FocusLost:Fire(true)
+flush()
+check("Pasting all groups accepts spaces and casing and saves the whole order once",
+ #order.order == 18 and table.concat(order.order, ",") == table.concat(wanted, ",")
+ and saveCount == saves + 1 and pasteInput.Text == "")
+check("The category menu reflects the new positions at both ends",
+ gatheringPriorities.orderLabels[1].Text == ("1. " .. wanted[1])
+ and gatheringPriorities.orderLabels[18].Text == ("18. " .. wanted[18]))
+
+local function clickPriorityButton(title)
+ for _, button in ipairs(editor:GetChildren()) do
+  if button:IsA("TextButton") and button.Text == title then
+   -- The button callback runs immediately. Skip its mouse ripple in this fixture.
+   local originalAdd = threads.Add
+   threads.Add = function() end
+   button.MouseButton1Click:Fire()
+   threads.Add = originalAdd
+   flush()
+   return
+  end
+ end
+ error("Missing priority button " .. title)
+end
+clickPriorityButton("Move Up")
+check("Existing move controls work after a full-order paste", gatheringPriorities.rank["Priority Tokens"] == 7)
+clickPriorityButton("Reset: Petals First")
+check("Reset recovers the default order and leaves Custom Order on",
+ table.concat(order.order, ",") == table.concat(gatheringPriorities.defaults, ",") and order.enabled)
 end
 '''
 
@@ -447,7 +546,7 @@ body = body.replace('print("UI_CHECKS_PASSED",#passed)', '')
 with tempfile.TemporaryDirectory(prefix="atlas-ui-") as tmp:
     path = Path(tmp) / "regression.luau"
     path.write_text(
-        pre + helper + body + nav_setup + templates + navigation + nav_body + folder_body
+        pre + helper + body + nav_setup + templates + navigation + priority_methods + nav_body + folder_body
         + '\nprint("UI_CHECKS_PASSED",#passed)\n',
         encoding="utf-8",
     )
