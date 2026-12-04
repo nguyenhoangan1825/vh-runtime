@@ -1,11 +1,11 @@
--- Atlas VI4: source hosted and pinned in nguyenhoangan1825/vh-runtime.
+-- Atlas+: source hosted and pinned in nguyenhoangan1825/vh-runtime.
 -- Full editable source: atlas/source.lua; provenance: atlas/ORIGIN.md.
 -- Config folder: atlas-test/. Diagnostic variant adds observation-only logs.
-local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/8b36bf692272f16b0628b9c78449149ccbb355ba/atlas/source.lua"
-local EXPECTED_BYTES = 2718736
-local EXPECTED_ADLER = 721991047
-local PATCHED_ADLER = 1863843286
-local TAG = "[Atlas VI4 D1] "
+local SOURCE_URL = "https://raw.githubusercontent.com/nguyenhoangan1825/vh-runtime/ee9b87e891a58cb15308d2654e4f128071bf8405/atlas/source.lua"
+local EXPECTED_BYTES = 2796051
+local EXPECTED_ADLER = 2504219937
+local PATCHED_ADLER = 2347441848
+local TAG = "[Atlas VI5 D1] "
 local env = getgenv and getgenv() or _G
 local function fail(message) error(TAG .. tostring(message), 0) end
 local function log(message) print(TAG .. tostring(message)) end
@@ -31,7 +31,7 @@ local function patchSource(source)
  end
  source=replaceLiteral(source,[====[local connections = { list = {}, closed = false }]====],[====[local connections = { list = {}, closed = false }
 local farmDiagnostic = {
- build="VI4-D1-20261124", phases=setmetatable({}, {__mode="k"}),
+ build="VI5-D1-20261204", phases=setmetatable({}, {__mode="k"}),
  pending=setmetatable({}, {__mode="k"}), lastWrite=0,
 }
 function farmDiagnostic:Mark(name)
@@ -128,16 +128,27 @@ end
 	manager.list[threadId]]====],[====[if not ok then farmDiagnostic:Error(threadId,err);warn(err) end
 	end)
 	manager.list[threadId]]====],1)
- source=replaceLiteral(source,[====[			local q
-			threadCount += 1]====],[====[			local q
-			local parent=coroutine.running()
-			local labelOk,label=pcall(debug.info,n,"n")
-			farmDiagnostic.pending[parent]={since=os.clock(),name=labelOk and tostring(label) or "secureCall"}
-			threadCount += 1]====],1)
- source=replaceLiteral(source,[====[			if not Z then
-				error(p)]====],[====[			farmDiagnostic.pending[parent]=nil
-			if not Z then
-				error(p)]====],1)
+ source=replaceLiteral(source,[====[				local prev = getthreadidentity()
+				setthreadidentity(5)
+				return finish(prev, pcall(n, ...))]====],[====[				local prev = getthreadidentity()
+				local parent = coroutine.running()
+				local previous = farmDiagnostic.pending[parent]
+				local labelOk, label = pcall(debug.info, n, "n")
+				farmDiagnostic.pending[parent] = {since=os.clock(),name=labelOk and tostring(label) or "secureCall"}
+				setthreadidentity(5)
+				local result = table.pack(pcall(n, ...))
+				farmDiagnostic.pending[parent] = previous
+				return finish(prev, table.unpack(result, 1, result.n))]====],1)
+ source=replaceLiteral(source,[====[				local q
+				threadCount += 1]====],[====[				local q
+				local parent=coroutine.running()
+				local labelOk,label=pcall(debug.info,n,"n")
+				farmDiagnostic.pending[parent]={since=os.clock(),name=labelOk and tostring(label) or "secureCall"}
+				threadCount += 1]====],1)
+ source=replaceLiteral(source,[====[				if not Z then
+					error(p)]====],[====[				farmDiagnostic.pending[parent]=nil
+				if not Z then
+					error(p)]====],1)
  source=replaceLiteral(source,[====[			if state.hivePending then continue end
 			if not state.stop and not state.fasttween then]====],[====[   if state.hivePending then farmDiagnostic:Mark("Waiting for hive claim");continue end
    if state.fasttween then farmDiagnostic:Mark("Blocked: fasttween") end
@@ -176,7 +187,7 @@ end
  source=replaceLiteral(source,[====[		killMondo(nil,nil,nil,true)]====],[====[		farmDiagnostic:Mark("Mondo Priority: fight/loot")
 		killMondo(nil,nil,nil,true)]====],1)
  source=replaceLiteral(source,[====[	local runtimeMemoryLabel = Home.AddLabel("Client Lua heap: measuring...")]====],[====[ local runtimeMemoryLabel = Home.AddLabel("Client Lua heap: measuring...")
- Home.AddLabel("Build: VI4-D1-20261124 (logging only)")
+ Home.AddLabel("Build: VI5-D1-20261204 (logging only)")
  local diagnosticLabel=Home.AddLabel("Farm: starting")
  Home.AddButton("Copy Stuck Report",function()
   local text=farmDiagnostic:Text()
@@ -193,7 +204,7 @@ end
  source=replaceLiteral(source,[====[	if _G.atlas == ScreenGui then _G.atlas = nil end
 ]====],[====[	if _G.atlas == ScreenGui then _G.atlas = nil;_G.__AtlasGetDiagnostic=nil end
 ]====],1)
- source=replaceLiteral(source,[====[local title = "Atlas+ [VI4]"]====],[====[local title = "Atlas+ [VI4 D1]"]====],1)
+ source=replaceLiteral(source,[====[local title = "Atlas+ [VI5]"]====],[====[local title = "Atlas+ [VI5 D1]"]====],1)
  if checksum(source)~=PATCHED_ADLER then fail("Patched source checksum mismatch.")end
  return source
 end
